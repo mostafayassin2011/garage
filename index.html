@@ -578,7 +578,7 @@ function loadForm(r){resetForm();editing=r.id;source=r.source||'manual';
 /* ---------- invoice assistant ---------- */
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.appendChild(s)})}
 async function pdfPages(file){
- if(!window.pdfjsLib){await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js')}
+ if(!window.pdfjsLib){await loadScript('pdf.min.js');try{pdfjsLib.GlobalWorkerOptions.workerSrc='pdf.worker.min.js'}catch(e){}}
  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise,out=[];
  for(let i=1;i<=Math.min(pdf.numPages,4);i++){const pg=await pdf.getPage(i),vp=pg.getViewport({scale:2}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
   await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;out.push(await shrinkCanvas(c))}return out}
@@ -592,13 +592,116 @@ function buildPrompt(){return 'أنت مساعد بيقرا فواتير صيا�
  '- parts_sale_only = true لو الفاتورة شكلها بيع قطع غيار من غير شغل أو مصنعية.\n'+
  'القائمة:\n'+glossary()+'\n'+
  'رجّع JSON بس بالشكل ده:\n{"invoice_no":null,"date":"YYYY-MM-DD أو null","odometer":null,"center":null,"currency":null,"total":null,"parts_sale_only":false,"unclear":[],"lines":[{"orig":"","ar":"","qty":null,"unit_price":null,"line_total":null,"kind":"replace","candidates":[{"item":"oil","confidence":0.9}]}]}'}
+/* ---------- local invoice reader (works on a plain host, no AI backend) ---------- */
+const invNorm=s=>String(s||'').toLowerCase().replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[^a-z0-9\u0600-\u06FF]+/g,' ').trim();
+function invAliases(){const out=[];for(const it of getItems()){const set=new Set([it.name]);
+ for(const a of String(it.en||'').split(','))if(a.trim())set.add(a.trim());
+ for(const n of set){const v=invNorm(n);if(v.length>2)out.push({id:it.id,a:v,words:v.split(' ').length})}}return out}
+function invMatch(desc,als){
+ const s=' '+invNorm(desc)+' ',w=new Set(s.split(' ')),spans=[];
+ for(const a of als){const i=s.indexOf(' '+a.a+' ');if(i>=0)spans.push({id:a.id,start:i,end:i+a.a.length+1,len:a.a.length,conf:a.words>1?0.9:0.8})}
+ spans.sort((x,y)=>y.len-x.len);const kept=[];
+ for(const sp of spans){if(kept.some(k=>sp.start<k.end&&sp.end>k.start))continue;kept.push(sp)}
+ const out=[];for(const k of kept){const p=out.find(o=>o.item===k.id);if(p)p.confidence=Math.max(p.confidence,k.conf);else out.push({item:k.id,confidence:k.conf})}
+ for(const a of als){if(a.words<2||out.some(o=>o.item===a.id))continue;if(a.a.split(' ').every(x=>w.has(x)))out.push({item:a.id,confidence:0.7})}
+ out.sort((x,y)=>y.confidence-x.confidence);return out.slice(0,4)}
+function invNums(s){const out=[];const re=/\d[\d,]*(?:\.\d+)?/g;let m;while((m=re.exec(s)))out.push({v:parseFloat(m[0].replace(/,/g,'')),at:m.index});return out.filter(x=>isFinite(x.v))}
+const INV_SKIP=/^(description|item|qty|quantity|unit|price|amount|total|sub total|grand total|vat|tax|discount|date|invoice|inv|bill|no|number|customer|client|vehicle|plate|odometer|mileage|tel|phone|mobile|address|thank|page|بيان|البيان|وصف|الوصف|صنف|الصنف|كميه|الكميه|العدد|سعر|السعر|اجمالي|الاجمالي|الاجمالى|مجموع|المجموع|تاريخ|التاريخ|فاتوره|الفاتوره|رقم|عميل|العميل|عربيه|العربيه|سياره|السياره|عداد|العداد|كيلومترات|هاتف|تليفون|العنوان|ضريبه|خصم|شكرا)/;
+function invDate(lines){
+ const norm=lines.map(invNorm);
+ const pick=t=>{let m=t.match(/(20\d{2}) (\d{1,2}) (\d{1,2})/);
+   if(m){const mo=+m[2],d=+m[3];if(mo>=1&&mo<=12&&d>=1&&d<=31)return m[1]+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
+   m=t.match(/(\d{1,2}) (\d{1,2}) (20\d{2}|\d{2})/);
+   if(m){let d=+m[1],mo=+m[2];if(mo>12&&d<=12){const s=d;d=mo;mo=s}const y=+m[3]<100?2000+ +m[3]:+m[3];
+    if(mo>=1&&mo<=12&&d>=1&&d<=31&&y>=2000&&y<=2100)return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
+   return null};
+ for(let i=0;i<norm.length;i++)if(/(date|تاريخ)/.test(norm[i])){const v=pick(norm[i]);if(v)return v}
+ for(let i=0;i<norm.length;i++){if(/(tel|phone|tax|id|invoice|inv|رقم|هاتف|ضريبه)/.test(norm[i]))continue;if(norm[i].length>24)continue;const v=pick(norm[i]);if(v)return v}
+ return null}
+function invKm(lines){for(const l of lines){const t=invNorm(l);
+ let m=t.match(/(?:odometer|mileage|odo|عداد|كيلومترات|كم)(?:\s*)?(\d{2,3}(?: \d{3})+|\d{4,7})/);
+ if(m)return +m[1].replace(/ /g,'');
+ m=t.match(/(\d{2,3}(?: \d{3})+|\d{4,7}) (?:km|كلم|كم|كيلو)/);
+ if(m)return +m[1].replace(/ /g,'')}
+ return null}
+function invTotal(lines){let best=null;
+ for(const l of lines){const t=invNorm(l);
+  if(!/(total|جمالي|مجموع|مطلوب)/.test(t))continue;
+  if(/(sub|قبل|qty|quantity|عدد)/.test(t))continue;
+  const ns=invNums(t);if(!ns.length)continue;const v=ns[ns.length-1].v;if(v>0)best=v}
+ return best}
+function invNo(lines){for(const l of lines){
+ const m=l.match(/(?:invoice|inv|فاتورة|فاتوره)\s*(?:no\.?|number|num|رقم|#)?\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-\/_]{2,})/i);
+ if(m&&!/^(date|no|number|total|amount|رقم)$/i.test(m[1]))return m[1].slice(0,40)}
+ return ''}
+function invCenter(lines){for(const l of lines.slice(0,4)){const t=invNorm(l);
+ if(t.length>3&&t.length<40&&!/\d/.test(t)&&/(auto|motor|serv|garage|center|station|سيارات|صيانه|خدمه|جراج|مركز|توكيل)/.test(t))return l.slice(0,120)}
+ return ''}
+function invRow(line){
+ const toks=line.replace(/\s+/g,' ').trim().split(' ');const nums=[];
+ const CUR=/^(egp|l\.?e\.?|ج\.?م|جنيه|ريال|sar|aed)$/i;
+ while(toks.length>1&&CUR.test(toks[toks.length-1]))toks.pop();
+ while(toks.length>1){const raw=toks[toks.length-1],t=raw.replace(/(egp|ج\.?م|جنيه|l\.?e\.?)$/i,'');
+  if(!t||!/^\d[\d.,]*$/.test(t))break;
+  const v=parseFloat(t.replace(/,/g,''));if(!isFinite(v))break;nums.unshift(v);toks.pop()}
+ let qty=null,unit=null,total=null;
+ if(nums.length>=3){qty=nums[0];unit=nums[1];total=nums[nums.length-1]}
+ else if(nums.length===2){unit=nums[0];total=nums[1]}
+ else if(nums.length===1){total=nums[0]}
+ if(!nums.length){ /* RTL rows: the numbers sit at the start, in reverse order */
+  while(toks.length>1){const raw=toks[0],t=raw.replace(/(egp|ج\.?م|جنيه|l\.?e\.?)$/i,'');
+   if(!t||!/^\d[\d.,]*$/.test(t))break;
+   const v=parseFloat(t.replace(/,/g,''));if(!isFinite(v))break;nums.push(v);toks.shift()}
+  if(nums.length>=3){qty=nums[nums.length-1];unit=nums[nums.length-2];total=nums[0]}
+  else if(nums.length===2){qty=nums[1];total=nums[0]}
+  else if(nums.length===1){total=nums[0]}}
+ return{desc:toks.join(' ').trim(),qty,unit,total}}
+async function docLines(doc){
+ const out=[];
+ for(let p=1;p<=Math.min(doc.numPages,4);p++){
+  const pg=await doc.getPage(p),tc=await pg.getTextContent(),rows=new Map();
+  for(const it of tc.items){const s=String(it.str||'');if(!s.trim())continue;
+   const y=Math.round(it.transform[5]/3)*3;
+   if(!rows.has(y))rows.set(y,[]);rows.get(y).push({x:it.transform[4],s})}
+  [...rows.entries()].sort((a,b)=>b[0]-a[0]).forEach(([,arr])=>{
+   const line=arr.sort((a,b)=>a.x-b.x).map(o=>o.s).join(' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();if(line)out.push(line)})}
+ return out}
+async function localInvoice(file){
+ const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
+ const lines=await docLines(doc);
+ const als=invAliases(),o={invoice_no:null,date:null,odometer:null,center:null,currency:null,total:null,parts_sale_only:false,unclear:[],lines:[]};
+ o.date=invDate(lines);o.odometer=invKm(lines);o.total=invTotal(lines);o.invoice_no=invNo(lines);o.center=invCenter(lines);
+ if(/egp|جنيه|ج\.?م/i.test(lines.join('\n')))o.currency='EGP';
+ if(!o.date)o.unclear.push('date');if(!o.odometer)o.unclear.push('odometer');
+ let labor=0,parts=0;
+ for(const ln of lines){
+  const t=invNorm(ln);
+  if(!t||t.length<3||INV_SKIP.test(t))continue;
+  if(t===invNorm(o.center||'\u0000'))continue;
+  const cands=invMatch(ln,als);
+  const isLabor=/(labor|labour|مصنعيه|اجره|ايدي|شغل يد|عماله)/.test(t);
+  const isSvc=/(wash|غسيل|alignment|زوايا|balanc|ترصيص|رسوم|fees|service charge|خدمه اضافيه)/.test(t);
+  const isClean=/(clean|تنظيف|نظف)/.test(t);
+  const isInsp=/(inspect|فحص|كشف)/.test(t);
+  if(!cands.length&&!isLabor&&!isSvc)continue;
+  const row=invRow(ln);if(!row.desc||row.desc.length<2)continue;
+  const kind=isLabor?'labor':isSvc?'service':isClean?'clean':isInsp?'inspect':'replace';
+  if(kind==='labor'||kind==='service'){labor++}else if(MAINT.includes(kind)){parts++}
+  const it=cands.length?ITEM(cands[0].item):null;
+  o.lines.push({orig:row.desc.slice(0,160),ar:it?it.name:'',qty:row.qty,unit_price:row.unit,line_total:row.total,kind,candidates:cands})}
+ if(!o.lines.length&&!o.date&&o.total==null)return null;
+ o.parts_sale_only=parts>0&&labor===0;
+ return o}
 async function readInvoice(file){
- if(!sample){toast('قراءة الفواتير متاحة من الرابط بس');return}
  const isPdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);
+ if(!sample&&!isPdf){toast('قراءة الصور محتاجة نسخة الرابط · ارفع الفاتورة PDF');return}
  go('add');addMode('reading');$('#readThumbs').innerHTML='';
  let imgs=[];try{imgs=isPdf?await pdfPages(file):[await shrinkImg(file)]}catch(e){addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
  const urls=imgs.map(b=>URL.createObjectURL(b));$('#readThumbs').innerHTML=urls.map(u=>'<img class="thumb" src="'+u+'" alt="">').join('');
  let out=null;
+ if(!sample){try{out=await localInvoice(file)}catch(e){out=null}
+  if(!out){addMode('choose');toast('الـ PDF ده صور من غير نص · اقراه من نسخة الرابط');return}
+  draft=makeDraft(out,file,imgs,urls,isPdf);renderReview();addMode('review');return}
  try{let lim=null;try{lim=await sample.limits()}catch{}if(lim&&lim.images===false)throw{code:'no_images'};
   if(typeof sample.json==='function'){try{out=await sample.json(buildPrompt(),{images:imgs,modelTier:'complex'})}catch(e){if(e&&e.code==='not_granted')throw e}}
   if(!out){const r=await sample(buildPrompt(),{images:imgs,modelTier:'complex'}),t=r.text||'';out=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))}}
@@ -754,7 +857,7 @@ $('#impIn').addEventListener('change',async e=>{const f=e.target.files[0];e.targ
 async function init(){
  const use=async n=>{try{return await claude.use(n)}catch{return null}};
  [dl,assets,sample,db]=await Promise.all([use('downloads'),use('assets'),use('sample'),use('db')]);
- $('#scanNote').textContent=sample?'':'قراءة الفواتير شغالة من الرابط بس';if(!sample)$('#scanChoice').style.opacity='.5';
+ $('#scanNote').textContent=sample?'':'الفاتورة PDF · قراءة الصور محتاجة نسخة الرابط';
  if(!db){loadLocal();resetForm();render();return}
  const timer=setTimeout(()=>{if(!gotRemote)toast('البيانات لسه بتحمّل…')},10000);
  db.doc('car/state').onSnapshot(async snap=>{
