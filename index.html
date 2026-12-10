@@ -641,17 +641,22 @@ function invNo(lines){for(const l of lines){
 function invCenter(lines){for(const l of lines.slice(0,8)){const t=invNorm(l);
  if(t.length>3&&t.length<40&&!/\d/.test(t)&&/(auto|motor|serv|garage|center|station|سيارات|صيانه|خدمه|جراج|مركز|توكيل)/.test(t))return l.slice(0,120)}
  return ''}
+function splitNum(raw,q){const s=String(raw).replace(/[^\d.]/g,'');if(s.length<4||!q)return null;
+ for(let i=2;i<=s.length-2;i++){const a=+s.slice(0,i),b=+s.slice(i);if(a>0&&b>0&&Math.abs(a*q-b)<0.01)return[a,b]}
+ return null}
 function invRow(line){
- const toks=line.replace(/\s+/g,' ').trim().split(' ');const nums=[];
+ const toks=line.replace(/\s+/g,' ').trim().split(' ');const nums=[],raws=[];
  const CUR=/^(egp|l\.?e\.?|ج\.?م|جنيه|ريال|sar|aed)$/i;
  while(toks.length>1&&CUR.test(toks[toks.length-1]))toks.pop();
  while(toks.length>1){const raw=toks[toks.length-1],t=raw.replace(/(egp|ج\.?م|جنيه|l\.?e\.?)$/i,'');
   if(!t||!/^\d[\d.,]*$/.test(t))break;
-  const v=parseFloat(t.replace(/,/g,''));if(!isFinite(v))break;nums.unshift(v);toks.pop()}
+  const v=parseFloat(t.replace(/,/g,''));if(!isFinite(v))break;nums.unshift(v);raws.unshift(t);toks.pop()}
  let qty=null,unit=null,total=null;
  if(nums.length>=3){qty=nums[0];unit=nums[1];total=nums[nums.length-1]}
  else if(nums.length===2){unit=nums[0];total=nums[1]}
  else if(nums.length===1){total=nums[0]}
+ if(nums.length===2){ /* OCR columns often touch: "1 13001300" = qty 1, unit 1300, total 1300 */
+  const sp=splitNum(raws[1],nums[0]);if(sp){qty=nums[0];unit=sp[0];total=sp[1]}}
  if(!nums.length){ /* RTL rows: the numbers sit at the start, in reverse order */
   while(toks.length>1){const raw=toks[0],t=raw.replace(/(egp|ج\.?م|جنيه|l\.?e\.?)$/i,'');
    if(!t||!/^\d[\d.,]*$/.test(t))break;
@@ -679,7 +684,8 @@ let ocrWorker=null;
 async function ocrLines(blob){
  if(!window.Tesseract)await loadScript('ocr/tesseract.min.js');
  const abs=p=>new URL(p,location.href).href;
- if(!ocrWorker)ocrWorker=await Tesseract.createWorker(['ara','eng'],1,{workerPath:abs('ocr/worker.min.js'),corePath:abs('ocr/'),langPath:abs('ocr/lang'),gzip:true});
+ if(!ocrWorker){ocrWorker=await Tesseract.createWorker(['ara','eng'],1,{workerPath:abs('ocr/worker.min.js'),corePath:abs('ocr/'),langPath:abs('ocr/lang'),gzip:true});
+  try{await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'})}catch(e){}}
  const r=await ocrWorker.recognize(blob);
  return String((r&&r.data&&r.data.text)||'').split(/\r?\n/).map(x=>x.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim()).filter(Boolean)}
 function parseInvoice(lines){
