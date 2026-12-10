@@ -877,7 +877,7 @@ $('#impIn').addEventListener('change',async e=>{const f=e.target.files[0];e.targ
 async function init(){
  const use=async n=>{try{return await claude.use(n)}catch{return null}};
  [dl,assets,sample,db]=await Promise.all([use('downloads'),use('assets'),use('sample'),use('db')]);
- $('#scanNote').textContent=sample?'':'الفاتورة PDF · قراءة الصور محتاجة نسخة الرابط';
+ $('#scanNote').textContent=sample?'':'فاتورة PDF أو صورة';
  if(!db){loadLocal();resetForm();render();return}
  const timer=setTimeout(()=>{if(!gotRemote)toast('البيانات لسه بتحمّل…')},10000);
  db.doc('car/state').onSnapshot(async snap=>{
