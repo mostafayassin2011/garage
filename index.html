@@ -633,8 +633,12 @@ function invTotal(lines){let best=null;
 function invNo(lines){for(const l of lines){
  const m=l.match(/(?:invoice|inv|فاتورة|فاتوره)\s*(?:no\.?|number|num|رقم|#)?\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-\/_]{2,})/i);
  if(m&&!/^(date|no|number|total|amount|رقم)$/i.test(m[1]))return m[1].slice(0,40)}
+ for(const l of lines){const t=invNorm(l);
+  if(!/(invoice|inv|فاتوره|فاتورة|رقم)/.test(t))continue;
+  const m=t.match(/([a-z0-9][a-z0-9\-\/_]{2,})\s+(?:فاتوره|فاتورة|invoice|inv|رقم)/);
+  if(m&&/[0-9]/.test(m[1])&&!/^(date|no|total|amount|tax|id)$/.test(m[1]))return m[1].slice(0,40)}
  return ''}
-function invCenter(lines){for(const l of lines.slice(0,4)){const t=invNorm(l);
+function invCenter(lines){for(const l of lines.slice(0,8)){const t=invNorm(l);
  if(t.length>3&&t.length<40&&!/\d/.test(t)&&/(auto|motor|serv|garage|center|station|سيارات|صيانه|خدمه|جراج|مركز|توكيل)/.test(t))return l.slice(0,120)}
  return ''}
 function invRow(line){
@@ -662,13 +666,23 @@ async function docLines(doc){
   const pg=await doc.getPage(p),tc=await pg.getTextContent(),rows=new Map();
   for(const it of tc.items){const s=String(it.str||'');if(!s.trim())continue;
    const y=Math.round(it.transform[5]/3)*3;
-   if(!rows.has(y))rows.set(y,[]);rows.get(y).push({x:it.transform[4],s})}
+   if(!rows.has(y))rows.set(y,[]);rows.get(y).push({x:it.transform[4],w:it.width||0,s})}
   [...rows.entries()].sort((a,b)=>b[0]-a[0]).forEach(([,arr])=>{
-   const line=arr.sort((a,b)=>a.x-b.x).map(o=>o.s).join(' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();if(line)out.push(line)})}
+   const its=arr.sort((a,b)=>a.x-b.x);let line='',prev=null;
+   for(const it of its){if(prev&&Math.abs(prev.x+prev.w-it.x)>0.6)line+=' ';line+=it.s;prev=it}
+   line=line.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();if(line)out.push(line)})}
  return out}
-async function localInvoice(file){
+async function pdfTextLines(file){
  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
- const lines=await docLines(doc);
+ return await docLines(doc)}
+let ocrWorker=null;
+async function ocrLines(blob){
+ if(!window.Tesseract)await loadScript('ocr/tesseract.min.js');
+ const abs=p=>new URL(p,location.href).href;
+ if(!ocrWorker)ocrWorker=await Tesseract.createWorker(['ara','eng'],1,{workerPath:abs('ocr/worker.min.js'),corePath:abs('ocr/'),langPath:abs('ocr/lang'),gzip:true});
+ const r=await ocrWorker.recognize(blob);
+ return String((r&&r.data&&r.data.text)||'').split(/\r?\n/).map(x=>x.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim()).filter(Boolean)}
+function parseInvoice(lines){
  const als=invAliases(),o={invoice_no:null,date:null,odometer:null,center:null,currency:null,total:null,parts_sale_only:false,unclear:[],lines:[]};
  o.date=invDate(lines);o.odometer=invKm(lines);o.total=invTotal(lines);o.invoice_no=invNo(lines);o.center=invCenter(lines);
  if(/egp|جنيه|ج\.?م/i.test(lines.join('\n')))o.currency='EGP';
@@ -692,15 +706,15 @@ async function localInvoice(file){
  if(!o.lines.length&&!o.date&&o.total==null)return null;
  o.parts_sale_only=parts>0&&labor===0;
  return o}
+async function localInvoice(file){return parseInvoice(await pdfTextLines(file))}
 async function readInvoice(file){
  const isPdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);
- if(!sample&&!isPdf){toast('قراءة الصور محتاجة نسخة الرابط · ارفع الفاتورة PDF');return}
  go('add');addMode('reading');$('#readThumbs').innerHTML='';
  let imgs=[];try{imgs=isPdf?await pdfPages(file):[await shrinkImg(file)]}catch(e){addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
  const urls=imgs.map(b=>URL.createObjectURL(b));$('#readThumbs').innerHTML=urls.map(u=>'<img class="thumb" src="'+u+'" alt="">').join('');
  let out=null;
- if(!sample){try{out=await localInvoice(file)}catch(e){out=null}
-  if(!out){addMode('choose');toast('الـ PDF ده صور من غير نص · اقراه من نسخة الرابط');return}
+ if(!sample){try{out=parseInvoice(isPdf?await pdfTextLines(file):await ocrLines(imgs[0]))}catch(e){out=null}
+  if(!out){addMode('choose');toast(isPdf?'الـ PDF ده صور من غير نص · جرّب صورة أوضح':'معرفتش أقرا الصورة · جرّب صورة أوضح');return}
   draft=makeDraft(out,file,imgs,urls,isPdf);renderReview();addMode('review');return}
  try{let lim=null;try{lim=await sample.limits()}catch{}if(lim&&lim.images===false)throw{code:'no_images'};
   if(typeof sample.json==='function'){try{out=await sample.json(buildPrompt(),{images:imgs,modelTier:'complex'})}catch(e){if(e&&e.code==='not_granted')throw e}}
