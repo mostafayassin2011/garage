@@ -686,7 +686,7 @@ function invServiceKm(lines){for(const l of lines){const t=invNorm(digFix(l));
  return null}
 function invTotal(lines){let grand=[],fallback=[];
  const fix=l=>digFix(l).replace(/(\d)[ ](?=\d{3}(?!\d))/g,'$1');
- for(let l of lines){l=fix(l);const t=invNorm(l);
+ for(const l of lines){l=fix(l);const t=invNorm(l);
   const nums=(digFix(l).match(/\d[\d,.]*/g)||[]).map(toNum).filter(v=>v!=null&&v>0&&v<1e7);
   if(!nums.length)continue;
   const v=Math.max.apply(null,nums);
@@ -854,32 +854,29 @@ async function photoInvoice(bmp,prog){
   const ns=rows[i].nums||[];
   if(ns.length>=2&&ns.some(n=>/\d[.,]\d\d/.test(String(n.s)))){start=i;break}}
  const band=rows.slice(start);
- const rowsWithDesc=band.filter(r=>r.desc&&invNorm(r.desc).length>1);
- if(rowsWithDesc.length){
+ const todo=band.filter(r=>r.nums.length&&r.desc&&invNorm(r.desc).length>1);
+ let n=0;
+ for(const r of todo){
+  n++;if(prog)prog(n,todo.length);
   try{
-   const dx0=Math.min.apply(null,rowsWithDesc.map(r=>r.x0))/k, dx1=Math.max.apply(null,rowsWithDesc.map(r=>r.x1))/k;
-   const dy0=Math.max(0,Math.min.apply(null,rowsWithDesc.map(r=>r.y0))/k-6), dy1=Math.min(bmp.height,Math.max.apply(null,rowsWithDesc.map(r=>r.y1))/k+6);
-   const sw=dx1-dx0, sh=dy1-dy0, sc=Math.min(5,2400/Math.max(1,sw));
-   if(sw>20&&sh>20){
-    const cc=document.createElement('canvas');cc.width=Math.round(sw*sc);cc.height=Math.round(sh*sc);
-    const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';gg.drawImage(bmp,dx0,dy0,sw,sh,0,0,cc.width,cc.height);
-    await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
-    let bestWords=[];
-    for(const mode of [0,1]){
-     if(mode===1)stretch(gg,cc.width,cc.height);
-     const rr=await ocrWorker.recognize(cc,{},{text:true,blocks:true});
-     const ws=ocrWords(rr.data).map(w=>({t:w.t,y0:dy0+w.y0/sc,y1:dy0+w.y1/sc,x0:dx0+w.x0/sc}));
-     const letters=ws.reduce((n,w)=>n+arabicCount(w.t),0);
-     if(letters>bestWords.reduce((n,w)=>n+arabicCount(w.t),0))bestWords=ws;
-    }
-    for(const r of band){
-     const cy=r.cy/k, tol=Math.max(7,(r.y1-r.y0)/k*0.8);
-     const ws=bestWords.filter(w=>Math.abs((w.y0+w.y1)/2-cy)<tol).sort((a,b)=>a.x0-b.x0);
-     if(!ws.length)continue;
-     const tx=ws.map(w=>w.t).join(' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
-     if(tx&&arabicCount(tx)>=Math.max(2,arabicCount(r.desc)))r.desc=tx;
-    }
+   const colN=r.nums.filter(x=>x.x<(r.w||c.width)*0.5);
+   const numX=colN.length?Math.max.apply(null,colN.map(x=>x.x1)):0;
+   const left=(r.desc?Math.max(r.x0,numX+3):Math.max(numX+3,(r.w||c.width)*0.5))/k, right=(r.desc?r.x1:(r.w||c.width)*0.93)/k;
+   if(right-left<10)continue;
+   const padY=7, sy=Math.max(0,r.y0/k-padY), sh=Math.min(bmp.height-sy,Math.max(26,(r.y1-r.y0)/k+padY*2));
+   const sw=right-left, sc=Math.min(6,2200/Math.max(1,sw));
+   const cc=document.createElement('canvas');cc.width=Math.round(sw*sc);cc.height=Math.round(sh*sc);
+   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);
+   await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'7'});
+   let best='';
+   for(const mode of [0,1]){
+    if(mode===1)stretch(gg,cc.width,cc.height);
+    const rr=await ocrWorker.recognize(cc,{},{text:true});
+    const tx=String((rr.data&&rr.data.text)||'').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
+    if(arabicCount(tx)>arabicCount(best))best=tx;
    }
+   const cand=best.replace(/^[\d\s\-–—•|:.,]+/,'').trim()||best;
+   if(cand&&arabicCount(cand)>0&&(!r.desc||arabicCount(cand)>=arabicCount(r.desc)))r.desc=cand;
   }catch(e){}
  }
  await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
@@ -897,7 +894,7 @@ async function readInvoice(file){
   if(isPdf){imgs=await pdfPages(file);out=parseRows(rowsFromLines(await pdfTextLines(file)),'',true)}
   else{const bmp=await createImageBitmap(file);imgs=[await shrinkCanvas(bmp)];
    out=await photoInvoice(bmp,(i,n)=>{const b=$('#reading b');if(b)b.textContent='بقرا البنود… '+i+' من '+n})}
- }catch(e){try{window.__err=String((e&&e.stack)||e)}catch(_){} addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
+ }catch(e){addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
  const urls=imgs.map(b=>URL.createObjectURL(b));$('#readThumbs').innerHTML=urls.map(u=>'<img class="thumb" src="'+u+'" alt="">').join('');
  const nb=$('#reading b');if(nb)nb.textContent='بقرا الفاتورة…';
  if(!sample){
