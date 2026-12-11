@@ -685,7 +685,8 @@ function invServiceKm(lines){for(const l of lines){const t=invNorm(digFix(l));
  if(m){const v=+m[1].replace(/ /g,'');if(v>=5000&&v<=400000)return v}}
  return null}
 function invTotal(lines){let grand=[],fallback=[];
- for(const l of lines){const t=invNorm(digFix(l));
+ const fix=l=>digFix(l).replace(/(\d)[ ](?=\d{3}(?!\d))/g,'$1');
+ for(const l of lines){l=fix(l);const t=invNorm(l);
   const nums=(digFix(l).match(/\d[\d,.]*/g)||[]).map(toNum).filter(v=>v!=null&&v>0&&v<1e7);
   if(!nums.length)continue;
   const v=Math.max.apply(null,nums);
@@ -695,7 +696,7 @@ function invTotal(lines){let grand=[],fallback=[];
  const money=[];
  for(const l of lines){const t=invNorm(digFix(l));
   if(/tel|fax|phone|تليفون|هاتف|رقم الشاسيه|موتور|عداد/.test(t))continue;
-  for(const m of (digFix(l).match(/\d[\d,]*\.\d{2}(?!\d)/g)||[])){const v=toNum(m);if(v!=null&&v>0&&v<1e7)money.push(v)}}
+  for(const m of (fix(l).match(/\d[\d,]*\.\d{2}(?!\d)/g)||[])){const v=toNum(m);if(v!=null&&v>0&&v<1e7)money.push(v)}}
  const top=money.length?Math.max.apply(null,money):null;
  if(grand.length){const g=Math.max.apply(null,grand);return(top!=null&&g<top*0.5)?top:g}
  if(top!=null)return top;
