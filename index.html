@@ -674,7 +674,7 @@ function invDate(lines){
 function invKm(lines){
  const num='(\\d{2,3}(?: \\d{3})+|\\d{4,7})';
  const fwd=new RegExp('(?:عداد|odometer|mileage|odo|كيلومترات)(?:\\s*[:\\-]?\\s*)'+num);
- const rev=new RegExp(num+'\\s*(?:ال)?(?:عداد|odometer|mileage|كلم|كم|كيلو)');
+ const rev=new RegExp(num+'\\s*(?:ال|ل|و)?(?:عداد|odometer|mileage|كلم|كم|كيلو)');
  for(const l of lines){const t=invNorm(digFix(l));let m=t.match(fwd);
   if(m){const v=+m[1].replace(/ /g,'');if(v>=1000&&v<=999999)return v}
   m=t.match(rev);
@@ -694,12 +694,12 @@ function invTotal(lines){let grand=[],fallback=[];
  }
  if(grand.length)return Math.max.apply(null,grand);
  return fallback.length?fallback[fallback.length-1]:null}
-function invNo(lines){const cands=[];
- for(const l of lines){const t=digFix(l);
-  const m=t.match(/(?:رقم\s*الفاتوره|رقم\s*الفاتورة|فاتوره\s*رقم|فاتورة\s*رقم|invoice\s*(?:no|number|num)?)\D{0,6}(\d{4,14})/i);
-  if(m)return m[1];
-  const m2=t.match(/(\d{5,14})\s*[:\- ]*(?:رقم\s*)?(?:الفاتوره|الفاتورة|فاتوره|فاتورة|invoice)/i);
-  if(m2)cands.push(m2[1])}
+function invNo(lines){
+ const cands=[];
+ for(const l of lines){const t=invNorm(digFix(l));
+  if(!/فاتور|invoice|bill/.test(t))continue;
+  const runs=(digFix(l).match(/\d{4,16}/g)||[]).filter(x=>x.length>=5&&!/^20\d{2}$/.test(x));
+  if(runs.length)cands.push(runs.sort((x,y)=>y.length-x.length)[0])}
  return cands.length?cands[0]:''}
 function invCenter(lines){for(const l of lines.slice(0,14)){const t=invNorm(l);
  if(t.length>3&&t.length<60&&/(modern motors|suzuki|auto|motor|serv|garage|center|centre|station|سيارات|صيانه|خدمه|جراج|مركز|توكيل|موتورز)/.test(t)&&!/^(فاتوره|invoice)/.test(t))return l.slice(0,120)}
@@ -742,6 +742,7 @@ function classify(d){
 function parseRows(rows,fullText,rtl,meta){
  const o={invoice_no:null,date:null,odometer:null,service_km:null,center:null,currency:null,total:null,parts_sale_only:false,unclear:[],lines:[]};
  const texts=(meta&&meta.length?meta:rows).map(r=>r.text||r.desc).filter(Boolean);
+ const all=(meta&&meta.length?meta:rows);
  o.date=invDate(texts);o.odometer=invKm(texts);o.service_km=invServiceKm(texts);o.total=invTotal(texts);
  o.invoice_no=invNo(texts);o.center=invCenter(texts);o.currency=invCurrency(fullText||texts.join(' '));
  if(!o.date)o.unclear.push('date');
@@ -823,8 +824,9 @@ async function photoInvoice(bmp,prog){
  const rows=groupRows(ocrWords(res.data),c.width);
  const full=String((res.data&&res.data.text)||'');
  let start=0;
- for(let i=0;i<rows.length;i++){const t=invNorm(rows[i].text);
-  if(INV_SEC.some(s=>s.re.test(t))&&(!rows[i].nums.length||/الكميه|الكمية|الاجمالي|qty/.test(t))){start=i;break}}
+ for(let i=0;i<rows.length;i++){
+  const ns=rows[i].nums||[];
+  if(ns.length>=2&&ns.some(n=>/\d[.,]\d\d/.test(String(n.s)))){start=i;break}}
  const band=rows.slice(start);
  const todo=band.filter(r=>r.nums.length&&r.desc&&invNorm(r.desc).length>1);
  let n=0;
