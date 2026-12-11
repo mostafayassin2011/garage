@@ -693,8 +693,10 @@ function invTotal(lines){let grand=[],fallback=[];
   if(/اجمالي عام|الاجمالي العام|الاجمالى العام|العام الاجمالى|العام الاجمالي|grand total/.test(t)){grand.push(v);continue}
   if(/اجمالي|الاجمالي|الاجمالى|مجموع|total/.test(t)){if(/قبل|sub|خصم|ضريبه|vat|tax|تقريب|دمغات|شحوم و|قطع الغيار|العمليات|وزيوت/.test(t))continue;fallback.push(v)}
  }
- if(grand.length)return Math.max.apply(null,grand);
- if(fallback.length)return Math.max.apply(null,fallback);
+ const ok=v=>v!=null&&v>=10;
+ const g=grand.filter(ok),f=fallback.filter(ok);
+ if(g.length)return Math.max.apply(null,g);
+ if(f.length)return Math.max.apply(null,f);
  return null}
 function invNo(lines){
  const cands=[];
