@@ -686,7 +686,7 @@ function invServiceKm(lines){for(const l of lines){const t=invNorm(digFix(l));
  return null}
 function invTotal(lines){let grand=[],fallback=[];
  const fix=l=>digFix(l).replace(/(\d)[ ](?=\d{3}(?!\d))/g,'$1');
- for(const l of lines){l=fix(l);const t=invNorm(l);
+ for(let l of lines){l=fix(l);const t=invNorm(l);
   const nums=(digFix(l).match(/\d[\d,.]*/g)||[]).map(toNum).filter(v=>v!=null&&v>0&&v<1e7);
   if(!nums.length)continue;
   const v=Math.max.apply(null,nums);
