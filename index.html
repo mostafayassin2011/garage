@@ -692,7 +692,13 @@ function invTotal(lines){let grand=[],fallback=[];
   if(/اجمالي عام|الاجمالي العام|الاجمالى العام|العام الاجمالى|العام الاجمالي|grand total/.test(t)){grand.push(v);continue}
   if(/اجمالي|الاجمالي|الاجمالى|مجموع|total/.test(t)){if(/قبل|sub|خصم|ضريبه|vat|tax|تقريب|دمغات|شحوم و|قطع الغيار|العمليات|وزيوت/.test(t))continue;fallback.push(v)}
  }
- if(grand.length)return Math.max.apply(null,grand);
+ const money=[];
+ for(const l of lines){const t=invNorm(digFix(l));
+  if(/tel|fax|phone|تليفون|هاتف|رقم الشاسيه|موتور|عداد/.test(t))continue;
+  for(const m of (digFix(l).match(/\d[\d,]*\.\d{2}(?!\d)/g)||[])){const v=toNum(m);if(v!=null&&v>0&&v<1e7)money.push(v)}}
+ const top=money.length?Math.max.apply(null,money):null;
+ if(grand.length){const g=Math.max.apply(null,grand);return(top!=null&&g<top*0.5)?top:g}
+ if(top!=null)return top;
  return fallback.length?fallback[fallback.length-1]:null}
 function invNo(lines){
  const cands=[];
@@ -767,7 +773,10 @@ function parseRows(rows,fullText,rtl,meta){
   if(nums.length===1&&(t.match(/[\u0600-\u06FF]/g)||[]).length<3&&!invMatch(r.desc).length)continue;
   if(t.split(' ').length<=3&&/^(وصف|الوصف|بيان|البيان|صنف|الصنف|item|description)$/.test(t))continue;
   const q=splitNums(nums,r.w||W,rtl);
-  const segs=r.desc.split(/\s*\+\s*/).map(x=>x.trim()).filter(x=>invNorm(x).length>2);
+  let segs=r.desc.split(/\s*\+\s*/).map(x=>x.trim()).filter(x=>invNorm(x).length>2);
+  if(segs.length===1&&/فرامل/.test(t)&&/(صيانه|صيانة)\s*\d{4,6}/.test(t)){
+   const mm=r.desc.match(/(صيانه|صيانة)\s*(\d{4,6})/);
+   if(mm)segs=[(mm[1]+' '+mm[2]),'كشف على الفرامل']}
   const cls=segs.map(classify);
   const tops=cls.map(c=>c.cands.length?c.cands[0].item:'');
   const multi=segs.length>1&&new Set(tops.filter(Boolean)).size>1;
@@ -854,11 +863,16 @@ async function photoInvoice(bmp,prog){
    const padY=7, sy=Math.max(0,r.y0/k-padY), sh=Math.min(bmp.height-sy,Math.max(26,(r.y1-r.y0)/k+padY*2));
    const sw=right-left, sc=Math.min(6,2200/Math.max(1,sw));
    const cc=document.createElement('canvas');cc.width=Math.round(sw*sc);cc.height=Math.round(sh*sc);
-   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);stretch(gg,cc.width,cc.height);
+   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);
    await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'7'});
-   const rr=await ocrWorker.recognize(cc,{},{text:true});
-   const t=String((rr.data&&rr.data.text)||'').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
-   const cand=t.replace(/^[\d\s\-–—•|:.,]+/,'').trim()||t;
+   let best='';
+   for(const mode of [0,1]){
+    if(mode===1)stretch(gg,cc.width,cc.height);
+    const rr=await ocrWorker.recognize(cc,{},{text:true});
+    const tx=String((rr.data&&rr.data.text)||'').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
+    if(arabicCount(tx)>arabicCount(best))best=tx;
+   }
+   const cand=best.replace(/^[\d\s\-–—•|:.,]+/,'').trim()||best;
    if(cand&&arabicCount(cand)>0&&(!r.desc||arabicCount(cand)>=arabicCount(r.desc)))r.desc=cand;
   }catch(e){}
  }
