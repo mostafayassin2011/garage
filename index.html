@@ -816,7 +816,8 @@ async function photoInvoice(bmp,prog){
  await ocrInit();
  const k=Math.min(2.5,Math.max(1,2000/Math.max(bmp.width,bmp.height)));
  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
- c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+ const g0=c.getContext('2d');try{g0.filter='grayscale(1) contrast(1.45) brightness(1.05)'}catch(e){}
+ g0.drawImage(bmp,0,0,c.width,c.height);
  await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
  const res=await ocrWorker.recognize(c,{},{text:true,blocks:true});
  const rows=groupRows(ocrWords(res.data),c.width);
@@ -837,7 +838,7 @@ async function photoInvoice(bmp,prog){
    const padY=3, sy=Math.max(0,r.y0/k-padY), sh=Math.min(bmp.height-sy,(r.y1-r.y0)/k+padY*2);
    const sw=right-left, sc=Math.min(6,2200/Math.max(1,sw));
    const cc=document.createElement('canvas');cc.width=Math.round(sw*sc);cc.height=Math.round(sh*sc);
-   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);
+   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';try{gg.filter='grayscale(1) contrast(1.45) brightness(1.05)'}catch(e){};gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);
    await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'7'});
    const rr=await ocrWorker.recognize(cc,{},{text:true});
    const t=String((rr.data&&rr.data.text)||'').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
