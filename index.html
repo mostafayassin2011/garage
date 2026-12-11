@@ -878,7 +878,6 @@ async function photoInvoice(bmp,prog){
  }
  await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
  const out=parseRows(band,full,true,rows);
- try{window.__inv={start,rows:rows.map(r=>({y:Math.round(r.cy),t:r.text,d:r.desc,n:r.nums.map(x=>x.v)})),out}}catch(e){}
  return out}
 async function pdfTextLines(file){
  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
@@ -1019,7 +1018,7 @@ document.addEventListener('click',async e=>{const c=k=>e.target.closest(k);
  // review
  const ln=c('#review .ln');const i=ln?+ln.dataset.i:null,L=i!=null&&draft?draft.lines[i]:null;
  const st=c('[data-st]');if(st&&L){L.status=L.status===st.dataset.st?'pending':st.dataset.st;renderReview();return}
- const cd=c('[data-cand]');if(cd&&L){const k=pickTask(cd.dataset.cand,L.kind);if(k){L.key=k;L.conf=(L.cands.find(x=>x.item===cd.dataset.cand)||{}).conf||L.conf}else toast('مفيش إجراء من النوع ده للقطعة دي');renderReview();return}
+ const cd=c('[data-cand]');if(cd&&L){const k=pickTask(cd.dataset.cand,L.kind);if(k){L.key=k;L.conf=(L.cands.find(x=>x.item===cd.dataset.cand)||{}).conf||L.conf;if(!L.ar){const it=ITEM(cd.dataset.cand);if(it)L.ar=it.name}}else toast('مفيش إجراء من النوع ده للقطعة دي');renderReview();return}
  if(c('[data-newitem]')&&L){newItemSheet(L.ar||L.orig,(key,t)=>{if(draft&&draft.lines[i]){draft.lines[i].key=key;if(MAINT.includes(t))draft.lines[i].kind=t;renderReview()}});return}
  if(c('[data-bulk]')&&draft){let n=0;for(const l of draft.lines)if(l.status==='pending'&&l.conf>=.85&&l.kind!=='unclear'&&(!MAINT.includes(l.kind)||l.key)){l.status='ok';n++}renderReview();toast(n?'اتعتمد '+n:'مفيش بنود واضحة كفاية');return}
  if(c('[data-saverev]')){saveInvoice();return}
