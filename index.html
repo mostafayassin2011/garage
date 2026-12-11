@@ -895,7 +895,7 @@ async function readInvoice(file){
   if(isPdf){imgs=await pdfPages(file);out=parseRows(rowsFromLines(await pdfTextLines(file)),'',true)}
   else{const bmp=await createImageBitmap(file);imgs=[await shrinkCanvas(bmp)];
    out=await photoInvoice(bmp,(i,n)=>{const b=$('#reading b');if(b)b.textContent='بقرا البنود… '+i+' من '+n})}
- }catch(e){addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
+ }catch(e){try{window.__err=String((e&&e.stack)||e)}catch(_){} addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
  const urls=imgs.map(b=>URL.createObjectURL(b));$('#readThumbs').innerHTML=urls.map(u=>'<img class="thumb" src="'+u+'" alt="">').join('');
  const nb=$('#reading b');if(nb)nb.textContent='بقرا الفاتورة…';
  if(!sample){
