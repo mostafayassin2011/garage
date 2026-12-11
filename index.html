@@ -812,9 +812,18 @@ function groupRows(words,W){
    const v=isNumTok(w.t)?toNum(w.t):null;
    if(v!=null&&v<100&&!/[.]/.test(w.t)&&w.x0<W*0.12)continue;
    if(v!=null)nums.push({v,x:w.x0,x1:w.x1,s:w.t});else txt.push(w.t)}
-  r.nums=nums;r.desc=txt.join(' ').replace(/\s+/g,' ').trim();r.text=r.words.map(w=>w.t).join(' ');r.w=W}
+  r.nums=nums;r.desc=txt.join(' ').replace(/\s+/g,' ').trim();r.text=r.words.map(w=>w.t).join(' ');r.w=W;r.y=r.cy}
  return rows}
 let ocrWorker=null;
+function stretch(ctx,w,h){
+ try{const d=ctx.getImageData(0,0,w,h),a=d.data,hist=new Uint32Array(256);
+  for(let i=0;i<a.length;i+=4)hist[(a[i]*299+a[i+1]*587+a[i+2]*114)/1000|0]++;
+  const total=w*h;let lo=0,hi=255,acc=0;
+  for(let i=0;i<256;i++){acc+=hist[i];if(acc>total*0.015){lo=i;break}}
+  acc=0;for(let i=255;i>=0;i--){acc+=hist[i];if(acc>total*0.015){hi=i;break}}
+  if(hi<=lo+8)return;const sc=255/(hi-lo);
+  for(let i=0;i<a.length;i+=4){const v=Math.max(0,Math.min(255,((a[i]*299+a[i+1]*587+a[i+2]*114)/1000-lo)*sc));a[i]=v;a[i+1]=v;a[i+2]=v}
+  ctx.putImageData(d,0,0)}catch(e){}}
 async function ocrInit(){
  if(!window.Tesseract)await loadScript('ocr/tesseract.min.js');
  const abs=p=>new URL(p,location.href).href;
@@ -823,8 +832,7 @@ async function photoInvoice(bmp,prog){
  await ocrInit();
  const k=Math.min(2.5,Math.max(1,2000/Math.max(bmp.width,bmp.height)));
  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
- const g0=c.getContext('2d');try{g0.filter='grayscale(1) contrast(1.45) brightness(1.05)'}catch(e){}
- g0.drawImage(bmp,0,0,c.width,c.height);
+ const g0=c.getContext('2d');g0.drawImage(bmp,0,0,c.width,c.height);stretch(g0,c.width,c.height);
  await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
  const res=await ocrWorker.recognize(c,{},{text:true,blocks:true});
  const rows=groupRows(ocrWords(res.data),c.width);
@@ -846,7 +854,7 @@ async function photoInvoice(bmp,prog){
    const padY=7, sy=Math.max(0,r.y0/k-padY), sh=Math.min(bmp.height-sy,Math.max(26,(r.y1-r.y0)/k+padY*2));
    const sw=right-left, sc=Math.min(6,2200/Math.max(1,sw));
    const cc=document.createElement('canvas');cc.width=Math.round(sw*sc);cc.height=Math.round(sh*sc);
-   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';try{gg.filter='grayscale(1) contrast(1.45) brightness(1.05)'}catch(e){};gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);
+   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);stretch(gg,cc.width,cc.height);
    await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'7'});
    const rr=await ocrWorker.recognize(cc,{},{text:true});
    const t=String((rr.data&&rr.data.text)||'').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
