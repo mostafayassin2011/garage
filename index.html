@@ -814,7 +814,7 @@ async function ocrInit(){
  if(!ocrWorker){ocrWorker=await Tesseract.createWorker(['ara','eng'],1,{workerPath:abs('ocr/worker.min.js'),corePath:abs('ocr/'),langPath:abs('ocr/lang'),gzip:true})}}
 async function photoInvoice(bmp,prog){
  await ocrInit();
- const k=Math.min(1,1700/Math.max(bmp.width,bmp.height));
+ const k=Math.min(2.5,Math.max(1,2000/Math.max(bmp.width,bmp.height)));
  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
  await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
