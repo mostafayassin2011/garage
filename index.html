@@ -847,7 +847,9 @@ async function photoInvoice(bmp,prog){
   }catch(e){}
  }
  await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
- return parseRows(band,full,true,rows)}
+ const out=parseRows(band,full,true,rows);
+ try{window.__inv={start,rows:rows.map(r=>({y:Math.round(r.cy),t:r.text,d:r.desc,n:r.nums.map(x=>x.v)})),out}}catch(e){}
+ return out}
 async function pdfTextLines(file){
  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
  return await docLines(doc)}
