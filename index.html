@@ -862,7 +862,7 @@ async function photoInvoice(bmp,prog){
  let start=0;
  for(let i=0;i<rows.length;i++){
   const ns=rows[i].nums||[];
-  if(r.q&&r.q.total!=null){start=i;break}
+  if(rows[i].q&&rows[i].q.total!=null){start=i;break}
   if(ns.length>=2&&ns.some(n=>/\d[.,]\d\d/.test(String(n.s)))){start=i;break}}
  const band=rows.slice(start);
  const todo=band.filter(r=>r.nums.length&&r.desc&&invNorm(r.desc).length>1);
