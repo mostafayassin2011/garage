@@ -743,6 +743,10 @@ function parseRows(rows,fullText,rtl,meta){
  const o={invoice_no:null,date:null,odometer:null,service_km:null,center:null,currency:null,total:null,parts_sale_only:false,unclear:[],lines:[]};
  const texts=(meta&&meta.length?meta:rows).map(r=>r.text||r.desc).filter(Boolean);
  const all=(meta&&meta.length?meta:rows);
+ const marks=[];
+ for(const r of all){const t=invNorm(r.desc||r.text||'');
+  const hit=INV_SEC.find(s=>s.re.test(t));
+  if(hit&&t.split(' ').length<=8&&(!(r.nums||[]).length||/الكميه|الكمية|الاجمالي|الاجمالى|نوع الشغل|qty|total/.test(t)))marks.push({y:r.y,id:hit.id})}
  o.date=invDate(texts);o.odometer=invKm(texts);o.service_km=invServiceKm(texts);o.total=invTotal(texts);
  o.invoice_no=invNo(texts);o.center=invCenter(texts);o.currency=invCurrency(fullText||texts.join(' '));
  if(!o.date)o.unclear.push('date');
@@ -751,6 +755,7 @@ function parseRows(rows,fullText,rtl,meta){
  const W=rows.reduce((m,r)=>Math.max(m,r.w||0),0)||1;
  for(const r of rows){
   const t=invNorm(r.desc||''),nums=r.nums||[];
+  if(r.y!=null){let m='';for(const k of marks)if(k.y<=r.y)m=k.id;if(m)sec=m}
   if((/اجمالي|اجمالى/.test(t)&&/العمليات|قطع الغيار|شحوم|زيوت/.test(t))||/الاجمالي العام|الاجمالى العام|العام الاجمالى/.test(t))break;
   const hdr=INV_SEC.some(s=>s.re.test(t));
   if(hdr&&(!nums.length||/الكميه|الكمية|الاجمالي|الاجمالى|نوع الشغل|qty|total/.test(t))&&t.split(' ').length<=8){sec=(INV_SEC.find(s=>s.re.test(t))||{}).id||sec;last=null;continue}
@@ -759,6 +764,7 @@ function parseRows(rows,fullText,rtl,meta){
    if(last&&r.desc&&t.length>2&&(r.y==null||last.y==null||r.y-last.y<70)){last.orig=(last.orig+' '+r.desc).trim()}
    continue}
   if(!r.desc||t.length<2)continue;
+  if(nums.length===1&&(t.match(/[\u0600-\u06FF]/g)||[]).length<3&&!invMatch(r.desc).length)continue;
   if(t.split(' ').length<=3&&/^(وصف|الوصف|بيان|البيان|صنف|الصنف|item|description)$/.test(t))continue;
   const q=splitNums(nums,r.w||W,rtl);
   const segs=r.desc.split(/\s*\+\s*/).map(x=>x.trim()).filter(x=>invNorm(x).length>2);
@@ -837,7 +843,7 @@ async function photoInvoice(bmp,prog){
    const numX=colN.length?Math.max.apply(null,colN.map(x=>x.x1)):0;
    const left=(r.desc?Math.max(r.x0,numX+3):Math.max(numX+3,(r.w||c.width)*0.5))/k, right=(r.desc?r.x1:(r.w||c.width)*0.93)/k;
    if(right-left<10)continue;
-   const padY=3, sy=Math.max(0,r.y0/k-padY), sh=Math.min(bmp.height-sy,(r.y1-r.y0)/k+padY*2);
+   const padY=7, sy=Math.max(0,r.y0/k-padY), sh=Math.min(bmp.height-sy,Math.max(26,(r.y1-r.y0)/k+padY*2));
    const sw=right-left, sc=Math.min(6,2200/Math.max(1,sw));
    const cc=document.createElement('canvas');cc.width=Math.round(sw*sc);cc.height=Math.round(sh*sc);
    const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';try{gg.filter='grayscale(1) contrast(1.45) brightness(1.05)'}catch(e){};gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);
