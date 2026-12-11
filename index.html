@@ -592,79 +592,286 @@ function buildPrompt(){return 'أنت مساعد بيقرا فواتير صيا�
  '- parts_sale_only = true لو الفاتورة شكلها بيع قطع غيار من غير شغل أو مصنعية.\n'+
  'القائمة:\n'+glossary()+'\n'+
  'رجّع JSON بس بالشكل ده:\n{"invoice_no":null,"date":"YYYY-MM-DD أو null","odometer":null,"center":null,"currency":null,"total":null,"parts_sale_only":false,"unclear":[],"lines":[{"orig":"","ar":"","qty":null,"unit_price":null,"line_total":null,"kind":"replace","candidates":[{"item":"oil","confidence":0.9}]}]}'}
-/* ---------- local invoice reader (works on a plain host, no AI backend) ---------- */
+/* ---------- local invoice reader v2 (works on a plain host, no AI backend) ---------- */
 const invNorm=s=>String(s||'').toLowerCase().replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[^a-z0-9\u0600-\u06FF]+/g,' ').trim();
-function invAliases(){const out=[];for(const it of getItems()){const set=new Set([it.name]);
- for(const a of String(it.en||'').split(','))if(a.trim())set.add(a.trim());
- for(const n of set){const v=invNorm(n);if(v.length>2)out.push({id:it.id,a:v,words:v.split(' ').length})}}return out}
-function invMatch(desc,als){
- const s=' '+invNorm(desc)+' ',w=new Set(s.split(' ')),spans=[];
- for(const a of als){const i=s.indexOf(' '+a.a+' ');if(i>=0)spans.push({id:a.id,start:i,end:i+a.a.length+1,len:a.a.length,conf:a.words>1?0.9:0.8})}
- spans.sort((x,y)=>y.len-x.len);const kept=[];
- for(const sp of spans){if(kept.some(k=>sp.start<k.end&&sp.end>k.start))continue;kept.push(sp)}
- const out=[];for(const k of kept){const p=out.find(o=>o.item===k.id);if(p)p.confidence=Math.max(p.confidence,k.conf);else out.push({item:k.id,confidence:k.conf})}
- for(const a of als){if(a.words<2||out.some(o=>o.item===a.id))continue;if(a.a.split(' ').every(x=>w.has(x)))out.push({item:a.id,confidence:0.7})}
- out.sort((x,y)=>y.confidence-x.confidence);return out.slice(0,4)}
-function invNums(s){const out=[];const re=/\d[\d,]*(?:\.\d+)?/g;let m;while((m=re.exec(s)))out.push({v:parseFloat(m[0].replace(/,/g,'')),at:m.index});return out.filter(x=>isFinite(x.v))}
-const INV_SKIP=/^(description|item|qty|quantity|unit|price|amount|total|sub total|grand total|vat|tax|discount|date|invoice|inv|bill|no|number|customer|client|vehicle|plate|odometer|mileage|tel|phone|mobile|address|thank|page|بيان|البيان|وصف|الوصف|صنف|الصنف|كميه|الكميه|العدد|سعر|السعر|اجمالي|الاجمالي|الاجمالى|مجموع|المجموع|تاريخ|التاريخ|فاتوره|الفاتوره|رقم|عميل|العميل|عربيه|العربيه|سياره|السياره|عداد|العداد|كيلومترات|هاتف|تليفون|العنوان|ضريبه|خصم|شكرا)/;
+const digFix=s=>String(s==null?'':s).replace(/[\u0660-\u0669]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[\u06F0-\u06F9]/g,c=>String(c.charCodeAt(0)-1776)).replace(/\u066B/g,'.').replace(/\u066C/g,'');
+const isNumTok=t=>{const s=digFix(t).replace(/[,\u066C]/g,'');return /^\d{1,7}(?:\.\d{1,3})?$/.test(s)};
+const toNum=t=>{const s=digFix(t).replace(/[,\u066C]/g,'').replace(/[^\d.\-]/g,'');const v=parseFloat(s);return isFinite(v)?v:null};
+function lev(a,b){if(a===b)return 0;const m=a.length,n=b.length;if(!m||!n)return Math.max(m,n);let prev=new Array(n+1);for(let j=0;j<=n;j++)prev[j]=j;
+ for(let i=1;i<=m;i++){const cur=[i];for(let j=1;j<=n;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur}return prev[n]}
+function fz(a,b){if(a===b)return 1;const L=Math.max(a.length,b.length);if(Math.min(a.length,b.length)<=2)return 0;
+ const d=lev(a,b),maxd=Math.max(1,Math.floor(L/3));return d<=maxd?Math.max(0,1-d/(L+1)):0}
+/* terms: every phrase word must fuzzy-match some word of the line */
+const INV_LEX=[
+ ['oil',['زيت موتور','زيت محرك','زيت الموتور','زيت توتال','زيت شل','زيت موبيل','زيت كاسترول','زيت فالفولين','زيت ليكوي مولي','زيت 10000','زيت 5w30','زيت 10w40','زيت تخليقي','engine oil','motor oil']],
+ ['oilf',['فلتر زيت','فلتر الزيت','فلتر موتور','ورده طبه','ورده الطبه','وردة طبة','طبه زيت','oil filter','drain plug washer']],
+ ['air',['فلتر هواء','فلتر الهواء','فلتر هوا','فلتر هواء الموتور','air filter']],
+ ['cabin',['فلتر تكييف','فلتر التكييف','فلتر مكيف','فلتر المكيف','cabin filter','pollen filter']],
+ ['fuel',['فلتر بنزين','فلتر البنزين','فلتر وقود','fuel filter']],
+ ['plugs',['بوجيه','بوجيهات','شمعه احتراق','شمعة احتراق','spark plug']],
+ ['atf',['زيت فتيس','زيت الفتيس','زيت جير','زيت الجير','زيت ناقل الحركه','atf','transmission fluid']],
+ ['atff',['فلتر فتيس','فلتر الفتيس','فلتر الجير','transmission filter']],
+ ['brake',['زيت فرامل','زيت الفرامل','سائل فرامل','سائل الفرامل','brake fluid']],
+ ['pads',['تيل فرامل','تيل الفرامل','تيل امامي','فحمات','فحمات فرامل','brake pads','brake shoes']],
+ ['discs',['طنابير','طنبوره','هوبات','ديسك فرامل','brake disc','brake drum']],
+ ['rpads',['تيل خلفي','تيل ورا','rear brake']],
+ ['tires',['كاوتش','اطارات','اطار','tyres','tires']],
+ ['altbelt',['سير دينامو','سير مولد','سير مجموعه','alternator belt','drive belt','fan belt']],
+ ['acbelt',['سير تكييف','سير الكومبروسر','ac belt']],
+ ['coolant',['مياه ريداتير','سائل تبريد','مياه خضراء','مياه تبريد','مياه الريداتير','coolant','antifreeze']],
+ ['battery',['بطاريه','بطارية','battery']],
+ ['wiper',['مساحات','مساحه','مساحة','wiper']],
+ ['acgas',['فريون','شحن تكييف','غاز تكييف','ac gas','refrigerant']],
+ ['shocks',['مساعدين','مساعد','shock absorber']],
+ ['wpump',['طلمبه مياه','طرمبه مياه','مضخه مياه','water pump']],
+ ['tchain',['كاتينه','سير كاتينه','كاتينة الكامة','timing chain']],
+ ['insp',['كشف عام','فحص شامل','صيانه دوريه','صيانه الالف','general inspection','full service']],
+ ['align',['ضبط زوايا','زوايا','ترصيص','wheel alignment','balancing']]];
+const INV_ALIAS=(()=>{const out=[];for(const it of getItems()){
+ for(const a of String(it.en||'').split(','))if(a.trim())INV_LEX.push([it.id,[a.trim()]]);
+ INV_LEX.push([it.id,[it.name]])}
+ for(const [id,list] of INV_LEX)for(const p of list){const v=invNorm(p);if(v.length>2)out.push({id,p:v,w:v.split(' '),len:v.length})}
+ return out})();
+function invMatch(desc){
+ const s=' '+invNorm(desc)+' ',w=s.split(' ').filter(Boolean),sq=w.join(''),best=new Map();
+ for(const a of INV_ALIAS){
+  const aq=a.p.replace(/ /g,'');
+  if(aq.length>4&&sq.indexOf(aq)>=0&&a.w.length>1){const pv=best.get(a.id);if(!pv||pv.confidence<0.9)best.set(a.id,{item:a.id,confidence:0.9,len:a.len});continue}
+  let hit=0,sum=0;
+  for(const t of a.w){let b=0;for(const x of w){const v=fz(t,x);if(v>b)b=v;if(b===1)break}if(b<0.62)break;sum+=b;hit++}
+  if(hit<a.w.length)continue;
+  const conf=Math.min(0.97,0.55+0.45*(sum/a.w.length))*(a.w.length>1?1:0.94)*(a.len>8?1:0.94);
+  const prev=best.get(a.id);if(!prev||conf>prev.confidence)best.set(a.id,{item:a.id,confidence:Math.round(conf*100)/100,len:a.len});
+ }
+ const out=[...best.values()].sort((x,y)=>y.confidence-x.confidence||y.len-x.len);
+ return out.slice(0,4).map(x=>({item:x.item,confidence:x.confidence}))}
+function kindOf(t){t=invNorm(t);
+ if(/مصنعيه|مصنعية|اجره|اجر |عماله|عمالة|labor|labour/.test(t))return 'labor';
+ if(/ضريبه|خصم|تقريب|دمغات|فيم |value added|vat/.test(t))return 'tax';
+ if(/كشف|فحص|inspect|check/.test(t))return 'inspect';
+ if(/تنظيف|غسيل|اسبراي|اسبري|شحوم|زوايا|ترصيص|رسوم|خدمه اضافيه|wash|alignment|balanc/.test(t))return 'service';
+ return 'replace'}
 function invDate(lines){
- const norm=lines.map(invNorm);
- const pick=t=>{let m=t.match(/(20\d{2}) (\d{1,2}) (\d{1,2})/);
-   if(m){const mo=+m[2],d=+m[3];if(mo>=1&&mo<=12&&d>=1&&d<=31)return m[1]+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
-   m=t.match(/(\d{1,2}) (\d{1,2}) (20\d{2}|\d{2})/);
-   if(m){let d=+m[1],mo=+m[2];if(mo>12&&d<=12){const s=d;d=mo;mo=s}const y=+m[3]<100?2000+ +m[3]:+m[3];
-    if(mo>=1&&mo<=12&&d>=1&&d<=31&&y>=2000&&y<=2100)return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
-   return null};
- for(let i=0;i<norm.length;i++)if(/(date|تاريخ)/.test(norm[i])){const v=pick(norm[i]);if(v)return v}
- for(let i=0;i<norm.length;i++){if(/(tel|phone|tax|id|invoice|inv|رقم|هاتف|ضريبه)/.test(norm[i]))continue;if(norm[i].length>24)continue;const v=pick(norm[i]);if(v)return v}
+ const cands=[];
+ lines.map(l=>invNorm(digFix(l))).forEach(t=>{
+  if(!/\d/.test(t))return;
+  const pri=/تاريخ الفاتوره|تاريخ الفاتورة|invoice date/.test(t)?3:(/تاريخ|date/.test(t)?2:1);
+  const tk=t.split(' ');const out=[];
+  for(let i=0;i+2<tk.length;i++){
+   const a=tk[i],b=tk[i+1],c=tk[i+2];
+   if(!/^\d{1,2}$/.test(a)||!/^\d{1,2}$/.test(b))continue;
+   let y=null;
+   if(/^20\d{2}$/.test(c))y=+c;
+   else if(/^\d{2}$/.test(c)){const yy=2000+ +c;if(yy>=2020&&yy<=2035)y=yy}
+   if(!y)continue;
+   let d=+a,mo=+b;if(mo>12&&d<=12){const x=d;d=mo;mo=x}
+   if(mo>=1&&mo<=12&&d>=1&&d<=31)out.push(y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0'))}
+  for(const d of out)cands.push({d,pri})});
+ if(!cands.length)return null;
+ const cnt={};cands.forEach(c=>{cnt[c.d]=(cnt[c.d]||0)+1});
+ cands.sort((a,b)=>b.pri-a.pri||(cnt[b.d]-cnt[a.d]));
+ return cands[0].d}
+function invKm(lines){
+ const num='(\\d{2,3}(?: \\d{3})+|\\d{4,7})';
+ const fwd=new RegExp('(?:عداد|odometer|mileage|odo|كيلومترات)(?:\\s*[:\\-]?\\s*)'+num);
+ const rev=new RegExp(num+'\\s*(?:ال)?(?:عداد|odometer|mileage|كلم|كم|كيلو)');
+ for(const l of lines){const t=invNorm(digFix(l));let m=t.match(fwd);
+  if(m){const v=+m[1].replace(/ /g,'');if(v>=1000&&v<=999999)return v}
+  m=t.match(rev);
+  if(m){const v=+m[1].replace(/ /g,'');if(v>=1000&&v<=999999)return v}}
  return null}
-function invKm(lines){for(const l of lines){const t=invNorm(l);
- let m=t.match(/(?:odometer|mileage|odo|عداد|كيلومترات|كم)(?:\s*)?(\d{2,3}(?: \d{3})+|\d{4,7})/);
- if(m)return +m[1].replace(/ /g,'');
- m=t.match(/(\d{2,3}(?: \d{3})+|\d{4,7}) (?:km|كلم|كم|كيلو)/);
- if(m)return +m[1].replace(/ /g,'')}
+function invServiceKm(lines){for(const l of lines){const t=invNorm(digFix(l));
+ const m=t.match(/(?:صيانه|صيانة|خدمه|service)\s*(\d{2,3}(?: \d{3})+|\d{4,6})/);
+ if(m){const v=+m[1].replace(/ /g,'');if(v>=5000&&v<=400000)return v}}
  return null}
-function invTotal(lines){let best=null;
- for(const l of lines){const t=invNorm(l);
-  if(!/(total|جمالي|مجموع|مطلوب)/.test(t))continue;
-  if(/(sub|قبل|qty|quantity|عدد)/.test(t))continue;
-  const ns=invNums(t);if(!ns.length)continue;const v=ns[ns.length-1].v;if(v>0)best=v}
- return best}
-function invNo(lines){for(const l of lines){
- const m=l.match(/(?:invoice|inv|فاتورة|فاتوره)\s*(?:no\.?|number|num|رقم|#)?\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-\/_]{2,})/i);
- if(m&&!/^(date|no|number|total|amount|رقم)$/i.test(m[1]))return m[1].slice(0,40)}
- for(const l of lines){const t=invNorm(l);
-  if(!/(invoice|inv|فاتوره|فاتورة|رقم)/.test(t))continue;
-  const m=t.match(/([a-z0-9][a-z0-9\-\/_]{2,})\s+(?:فاتوره|فاتورة|invoice|inv|رقم)/);
-  if(m&&/[0-9]/.test(m[1])&&!/^(date|no|total|amount|tax|id)$/.test(m[1]))return m[1].slice(0,40)}
+function invTotal(lines){let grand=[],fallback=[];
+ for(const l of lines){const t=invNorm(digFix(l));
+  const nums=(digFix(l).match(/\d[\d,.]*/g)||[]).map(toNum).filter(v=>v!=null&&v>0&&v<1e7);
+  if(!nums.length)continue;
+  const v=Math.max.apply(null,nums);
+  if(/اجمالي عام|الاجمالي العام|الاجمالى العام|العام الاجمالى|العام الاجمالي|grand total/.test(t)){grand.push(v);continue}
+  if(/اجمالي|الاجمالي|الاجمالى|مجموع|total/.test(t)){if(/قبل|sub|خصم|ضريبه|vat|tax|تقريب|دمغات|شحوم و|قطع الغيار|العمليات|وزيوت/.test(t))continue;fallback.push(v)}
+ }
+ if(grand.length)return Math.max.apply(null,grand);
+ return fallback.length?fallback[fallback.length-1]:null}
+function invNo(lines){const cands=[];
+ for(const l of lines){const t=digFix(l);
+  const m=t.match(/(?:رقم\s*الفاتوره|رقم\s*الفاتورة|فاتوره\s*رقم|فاتورة\s*رقم|invoice\s*(?:no|number|num)?)\D{0,6}(\d{4,14})/i);
+  if(m)return m[1];
+  const m2=t.match(/(\d{5,14})\s*[:\- ]*(?:رقم\s*)?(?:الفاتوره|الفاتورة|فاتوره|فاتورة|invoice)/i);
+  if(m2)cands.push(m2[1])}
+ return cands.length?cands[0]:''}
+function invCenter(lines){for(const l of lines.slice(0,14)){const t=invNorm(l);
+ if(t.length>3&&t.length<60&&/(modern motors|suzuki|auto|motor|serv|garage|center|centre|station|سيارات|صيانه|خدمه|جراج|مركز|توكيل|موتورز)/.test(t)&&!/^(فاتوره|invoice)/.test(t))return l.slice(0,120)}
  return ''}
-function invCenter(lines){for(const l of lines.slice(0,8)){const t=invNorm(l);
- if(t.length>3&&t.length<40&&!/\d/.test(t)&&/(auto|motor|serv|garage|center|station|سيارات|صيانه|خدمه|جراج|مركز|توكيل)/.test(t))return l.slice(0,120)}
- return ''}
-function splitNum(raw,q){const s=String(raw).replace(/[^\d.]/g,'');if(s.length<4||!q)return null;
- for(let i=2;i<=s.length-2;i++){const a=+s.slice(0,i),b=+s.slice(i);if(a>0&&b>0&&Math.abs(a*q-b)<0.01)return[a,b]}
- return null}
-function invRow(line){
- const toks=line.replace(/\s+/g,' ').trim().split(' ');const nums=[],raws=[];
- const CUR=/^(egp|l\.?e\.?|ج\.?م|جنيه|ريال|sar|aed)$/i;
- while(toks.length>1&&CUR.test(toks[toks.length-1]))toks.pop();
- while(toks.length>1){const raw=toks[toks.length-1],t=raw.replace(/(egp|ج\.?م|جنيه|l\.?e\.?)$/i,'');
-  if(!t||!/^\d[\d.,]*$/.test(t))break;
-  const v=parseFloat(t.replace(/,/g,''));if(!isFinite(v))break;nums.unshift(v);raws.unshift(t);toks.pop()}
+function invCurrency(text){const t=digFix(text);if(/egp|جنيه|ج\.?م\b|le\b/i.test(t))return 'EGP';if(/sar|ريال/i.test(t))return 'SAR';if(/aed|درهم/i.test(t))return 'AED';return ''}
+const INV_SEC=[{re:/العمليات|اعمال|الاجور|المصنعيه|works|labor/i,id:'ops'},{re:/قطع الغيار|الخامات|spare|parts/i,id:'parts'},{re:/شحوم|زيوت|oils|grease/i,id:'oils'}];
+function looksQty(s){const v=toNum(s),x=digFix(s).replace(/,/g,'');return v!=null&&v>0&&v<=200&&(/^\d{1,3}$/.test(x)||/^\d{1,3}\.0{3}$/.test(x)||/^\d{1,2}\.\d$/.test(x))}
+function splitNums(nums,W,rtl){
+ const left=nums.filter(n=>n.x<W*0.5),right=nums.filter(n=>n.x>=W*0.5);
+ let use=(left.length?left:right).slice().sort((a,b)=>a.x-b.x);
+ if(use.length>2){const f=use[0];if(f.v<100&&f.v===Math.round(f.v)&&f.x<W*0.14&&f.v!==use[use.length-1].v&&f.v!==use[use.length-2].v)use=use.slice(1)}
  let qty=null,unit=null,total=null;
- if(nums.length>=3){qty=nums[0];unit=nums[1];total=nums[nums.length-1]}
- else if(nums.length===2){unit=nums[0];total=nums[1]}
- else if(nums.length===1){total=nums[0]}
- if(nums.length===2){ /* OCR columns often touch: "1 13001300" = qty 1, unit 1300, total 1300 */
-  const sp=splitNum(raws[1],nums[0]);if(sp){qty=nums[0];unit=sp[0];total=sp[1]}}
- if(!nums.length){ /* RTL rows: the numbers sit at the start, in reverse order */
-  while(toks.length>1){const raw=toks[0],t=raw.replace(/(egp|ج\.?م|جنيه|l\.?e\.?)$/i,'');
-   if(!t||!/^\d[\d.,]*$/.test(t))break;
-   const v=parseFloat(t.replace(/,/g,''));if(!isFinite(v))break;nums.push(v);toks.shift()}
-  if(nums.length>=3){qty=nums[nums.length-1];unit=nums[nums.length-2];total=nums[0]}
-  else if(nums.length===2){qty=nums[1];total=nums[0]}
-  else if(nums.length===1){total=nums[0]}}
- return{desc:toks.join(' ').trim(),qty,unit,total}}
+ if(!use.length)return{qty,unit,total};
+ if(use.length===1)total=use[0].v;
+ else if(use.length===2){
+  const a=use[0],b=use[1];
+  if(looksQty(b.s)&&!looksQty(a.s)){qty=b.v;total=a.v}
+  else if(looksQty(a.s)&&!looksQty(b.s)){qty=a.v;total=b.v}
+  else if(rtl){total=a.v;unit=b.v}
+  else{unit=a.v;total=b.v}
+ } else {
+  const q=use[use.length-1],u=use[use.length-2],t=use[use.length-3];
+  qty=q.v;unit=u.v;total=t.v;
+ }
+ return{qty,unit,total}}
+function rowsFromLines(lines){
+ return lines.map(l=>{const nums=[],txt=[];
+  for(const t of l.toks){if(isNumTok(t.s))nums.push({v:toNum(t.s),x:t.x,x1:t.x+(t.w||0),s:t.s});else txt.push(t.s)}
+  return{desc:txt.join(' ').replace(/\s+/g,' ').trim(),nums,text:l.text,y:l.y,w:l.W||0}})}
+function classify(d){
+ const t=invNorm(d);
+ let kind=kindOf(d),cands=invMatch(d);
+ if(/فرامل/.test(t)&&!/تيل|فحمات|زيت|طنابير|هوبات/.test(t)){
+  cands=[{item:'pads',confidence:.6},{item:'discs',confidence:.5},{item:'rpads',confidence:.4}];
+  if(kind==='replace')kind='inspect'}
+ if(!cands.length&&/(^| )زيت( |$)/.test(' '+t+' ')&&!/فتيس|فرامل|بايك|فرامل/.test(t))cands=[{item:'oil',confidence:.72}];
+ if(!cands.length&&/فلتر/.test(t))cands=[{item:'oilf',confidence:.5}];
+ if(!cands.length&&/صيانه|صيانة/.test(t)&&kind!=='labor'){cands=[{item:'insp',confidence:.8}];if(kind==='replace')kind='inspect'}
+ return{kind,cands}}
+function parseRows(rows,fullText,rtl,meta){
+ const o={invoice_no:null,date:null,odometer:null,service_km:null,center:null,currency:null,total:null,parts_sale_only:false,unclear:[],lines:[]};
+ const texts=(meta&&meta.length?meta:rows).map(r=>r.text||r.desc).filter(Boolean);
+ o.date=invDate(texts);o.odometer=invKm(texts);o.service_km=invServiceKm(texts);o.total=invTotal(texts);
+ o.invoice_no=invNo(texts);o.center=invCenter(texts);o.currency=invCurrency(fullText||texts.join(' '));
+ if(!o.date)o.unclear.push('date');
+ if(!o.odometer&&o.service_km)o.odometer=o.service_km;
+ let sec='',last=null,labor=0,parts=0;
+ const W=rows.reduce((m,r)=>Math.max(m,r.w||0),0)||1;
+ for(const r of rows){
+  const t=invNorm(r.desc||''),nums=r.nums||[];
+  if((/اجمالي|اجمالى/.test(t)&&/العمليات|قطع الغيار|شحوم|زيوت/.test(t))||/الاجمالي العام|الاجمالى العام|العام الاجمالى/.test(t))break;
+  const hdr=INV_SEC.some(s=>s.re.test(t));
+  if(hdr&&(!nums.length||/الكميه|الكمية|الاجمالي|الاجمالى|نوع الشغل|qty|total/.test(t))&&t.split(' ').length<=8){sec=(INV_SEC.find(s=>s.re.test(t))||{}).id||sec;last=null;continue}
+  if(/اجمالي|الاجمالي|الاجمالى|مجموع|total|sub ?total/.test(t)&&nums.length){last=null;continue}
+  if(!nums.length){
+   if(last&&r.desc&&t.length>2&&(r.y==null||last.y==null||r.y-last.y<70)){last.orig=(last.orig+' '+r.desc).trim()}
+   continue}
+  if(!r.desc||t.length<2)continue;
+  if(t.split(' ').length<=3&&/^(وصف|الوصف|بيان|البيان|صنف|الصنف|item|description)$/.test(t))continue;
+  const q=splitNums(nums,r.w||W,rtl);
+  const segs=r.desc.split(/\s*\+\s*/).map(x=>x.trim()).filter(x=>invNorm(x).length>2);
+  const cls=segs.map(classify);
+  const tops=cls.map(c=>c.cands.length?c.cands[0].item:'');
+  const multi=segs.length>1&&new Set(tops.filter(Boolean)).size>1;
+  const emit=multi?segs:[r.desc],cl=multi?cls:[classify(r.desc)];
+  emit.forEach((d,i)=>{
+   const c=cl[i]||{kind:'unclear',cands:[]};
+   if(c.kind==='tax')return;
+   const it=c.cands.length?ITEM(c.cands[0].item):null;
+   if(c.kind==='labor'||c.kind==='service')labor++;else if(MAINT.includes(c.kind))parts++;
+   const ln={orig:String(d).slice(0,160),ar:it?it.name:'',qty:i===0?q.qty:null,unit_price:i===0?q.unit:null,line_total:i===0?q.total:null,kind:c.kind,candidates:c.cands,section:sec};
+   o.lines.push(ln);
+   if(i===0)last={orig:d,y:r.y};
+  });
+ }
+ if(!o.lines.length&&!o.date&&o.total==null)return null;
+ o.parts_sale_only=parts>0&&labor===0;
+ return o}
+function arabicCount(s){return (String(s||'').match(/[\u0600-\u06FF]/g)||[]).length}
+function ocrWords(data){const out=[];
+ for(const b of arr(data&&data.blocks))for(const p of arr(b.paragraphs))for(const l of arr(p.lines))for(const w of arr(l.words)){
+  const t=String(w.text||'').trim();if(!t||!w.bbox)continue;
+  out.push({t,c:+w.confidence||0,x0:w.bbox.x0,y0:w.bbox.y0,x1:w.bbox.x1,y1:w.bbox.y1})}
+ return out}
+function groupRows(words,W){
+ const hs=words.map(w=>w.y1-w.y0).sort((a,b)=>a-b),medH=hs.length?hs[Math.floor(hs.length/2)]:20;
+ const ws=words.filter(w=>w.x1>W*0.015&&w.x0<W*0.94&&(w.c>=30||isNumTok(w.t))&&(w.y1-w.y0)<medH*2.2);
+ ws.sort((a,b)=>a.y0-b.y0||a.x0-b.x0);
+ const rows=[];
+ for(const w of ws){
+  const cy=(w.y0+w.y1)/2,h=Math.max(6,w.y1-w.y0);
+  let r=null,best=1e9;
+  for(const rr of rows){const d=Math.abs(rr.cy-cy);if(d<Math.max(6,h*0.6)&&d<best){best=d;r=rr}}
+  if(!r){r={cy,words:[],n:0};rows.push(r)}
+  r.words.push(w);r.n++;r.cy=(r.cy*(r.n-1)+cy)/r.n}
+ rows.sort((a,b)=>a.cy-b.cy);
+ for(const r of rows){
+  r.words.sort((a,b)=>a.x0-b.x0);
+  r.y0=Math.min.apply(null,r.words.map(w=>w.y0));r.y1=Math.max.apply(null,r.words.map(w=>w.y1));
+  r.x0=Math.min.apply(null,r.words.map(w=>w.x0));r.x1=Math.max.apply(null,r.words.map(w=>w.x1));
+  const nums=[],txt=[];
+  for(const w of r.words){
+   const v=isNumTok(w.t)?toNum(w.t):null;
+   if(v!=null&&v<100&&!/[.]/.test(w.t)&&w.x0<W*0.12)continue;
+   if(v!=null)nums.push({v,x:w.x0,x1:w.x1,s:w.t});else txt.push(w.t)}
+  r.nums=nums;r.desc=txt.join(' ').replace(/\s+/g,' ').trim();r.text=r.words.map(w=>w.t).join(' ');r.w=W}
+ return rows}
+async function ocrInit(){
+ if(!window.Tesseract)await loadScript('ocr/tesseract.min.js');
+ const abs=p=>new URL(p,location.href).href;
+ if(!ocrWorker){ocrWorker=await Tesseract.createWorker(['ara','eng'],1,{workerPath:abs('ocr/worker.min.js'),corePath:abs('ocr/'),langPath:abs('ocr/lang'),gzip:true})}}
+async function photoInvoice(bmp,prog){
+ await ocrInit();
+ const k=Math.min(1,1700/Math.max(bmp.width,bmp.height));
+ const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+ c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+ await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
+ const res=await ocrWorker.recognize(c,{},{text:true,blocks:true});
+ const rows=groupRows(ocrWords(res.data),c.width);
+ const full=String((res.data&&res.data.text)||'');
+ let start=0;
+ for(let i=0;i<rows.length;i++){const t=invNorm(rows[i].text);
+  if(INV_SEC.some(s=>s.re.test(t))&&(!rows[i].nums.length||/الكميه|الكمية|الاجمالي|qty/.test(t))){start=i;break}}
+ const band=rows.slice(start);
+ const todo=band.filter(r=>r.nums.length&&r.desc&&invNorm(r.desc).length>1);
+ let n=0;
+ for(const r of todo){
+  n++;if(prog)prog(n,todo.length);
+  try{
+   const colN=r.nums.filter(x=>x.x<(r.w||c.width)*0.5);
+   const numX=colN.length?Math.max.apply(null,colN.map(x=>x.x1)):0;
+   const left=(r.desc?Math.max(r.x0,numX+3):Math.max(numX+3,(r.w||c.width)*0.5))/k, right=(r.desc?r.x1:(r.w||c.width)*0.93)/k;
+   if(right-left<10)continue;
+   const padY=3, sy=Math.max(0,r.y0/k-padY), sh=Math.min(bmp.height-sy,(r.y1-r.y0)/k+padY*2);
+   const sw=right-left, sc=Math.min(6,2200/Math.max(1,sw));
+   const cc=document.createElement('canvas');cc.width=Math.round(sw*sc);cc.height=Math.round(sh*sc);
+   const gg=cc.getContext('2d');gg.imageSmoothingQuality='high';gg.drawImage(bmp,left,sy,sw,sh,0,0,cc.width,cc.height);
+   await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'7'});
+   const rr=await ocrWorker.recognize(cc,{},{text:true});
+   const t=String((rr.data&&rr.data.text)||'').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
+   const cand=t.replace(/^[\d\s\-–—•|:.,]+/,'').trim()||t;
+   if(cand&&arabicCount(cand)>0&&(!r.desc||arabicCount(cand)>=arabicCount(r.desc)))r.desc=cand;
+  }catch(e){}
+ }
+ await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
+ return parseRows(band,full,true,rows)}
+async function pdfTextLines(file){
+ const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
+ return await docLines(doc)}
+async function readInvoice(file){
+ const isPdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);
+ go('add');addMode('reading');$('#readThumbs').innerHTML='';
+ let imgs=[],out=null;
+ try{
+  if(isPdf){imgs=await pdfPages(file);out=parseRows(rowsFromLines(await pdfTextLines(file)),'',true)}
+  else{const bmp=await createImageBitmap(file);imgs=[await shrinkCanvas(bmp)];
+   out=await photoInvoice(bmp,(i,n)=>{const b=$('#reading b');if(b)b.textContent='بقرا البنود… '+i+' من '+n})}
+ }catch(e){addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
+ const urls=imgs.map(b=>URL.createObjectURL(b));$('#readThumbs').innerHTML=urls.map(u=>'<img class="thumb" src="'+u+'" alt="">').join('');
+ const nb=$('#reading b');if(nb)nb.textContent='بقرا الفاتورة…';
+ if(!sample){
+  if(!out||!out.lines.length){addMode('choose');toast('معرفتش أقرا البنود · جرّب صورة أوضح أو PDF');return}
+  draft=makeDraft(out,file,imgs,urls,isPdf);renderReview();addMode('review');return}
+ let ai=null;
+ try{let lim=null;try{lim=await sample.limits()}catch{}
+  if(lim&&lim.images===false)throw{code:'no_images'};
+  if(typeof sample.json==='function'){try{ai=await sample.json(buildPrompt(),{images:imgs,modelTier:'complex'})}catch(e){if(e&&e.code==='not_granted')throw e}}
+  if(!ai){const r=await sample(buildPrompt(),{images:imgs,modelTier:'complex'}),t=r.text||'';ai=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))}}
+ catch(e){ai=null}
+ if(!ai)ai=out;
+ if(!ai||!arr(ai.lines).length){addMode('choose');toast(e?'معرفتش أقرا الفاتورة، جرّب صورة أوضح':'معرفتش أقرا البنود · جرّب صورة أوضح');return}
+ draft=makeDraft(ai,file,imgs,urls,isPdf);renderReview();addMode('review')}
 async function docLines(doc){
  const out=[];
  for(let p=1;p<=Math.min(doc.numPages,4);p++){
@@ -672,61 +879,16 @@ async function docLines(doc){
   for(const it of tc.items){const s=String(it.str||'');if(!s.trim())continue;
    const y=Math.round(it.transform[5]/3)*3;
    if(!rows.has(y))rows.set(y,[]);rows.get(y).push({x:it.transform[4],w:it.width||0,s})}
-  [...rows.entries()].sort((a,b)=>b[0]-a[0]).forEach(([,arr])=>{
-   const its=arr.sort((a,b)=>a.x-b.x);let line='',prev=null;
-   for(const it of its){if(prev&&Math.abs(prev.x+prev.w-it.x)>0.6)line+=' ';line+=it.s;prev=it}
-   line=line.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();if(line)out.push(line)})}
+  [...rows.entries()].sort((a,b)=>b[0]-a[0]).forEach(([y,its])=>{
+   its.sort((a,b)=>a.x-b.x);
+   let text='',prev=null;const toks=[];
+   for(const it of its){if(prev&&Math.abs(prev.x+prev.w-it.x)>0.6)text+=' ';text+=it.s;toks.push({s:it.s,x:it.x,w:it.w});prev=it}
+   text=text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
+   if(text)out.push({text,toks,y,W:0})})}
+ const W=out.reduce((m,l)=>Math.max(m,...l.toks.map(t=>t.x+(t.w||0))),0);
+ out.forEach(l=>l.W=W);
  return out}
-async function pdfTextLines(file){
- const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
- return await docLines(doc)}
-let ocrWorker=null;
-async function ocrLines(blob){
- if(!window.Tesseract)await loadScript('ocr/tesseract.min.js');
- const abs=p=>new URL(p,location.href).href;
- if(!ocrWorker){ocrWorker=await Tesseract.createWorker(['ara','eng'],1,{workerPath:abs('ocr/worker.min.js'),corePath:abs('ocr/'),langPath:abs('ocr/lang'),gzip:true});
-  try{await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'})}catch(e){}}
- const r=await ocrWorker.recognize(blob);
- return String((r&&r.data&&r.data.text)||'').split(/\r?\n/).map(x=>x.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim()).filter(Boolean)}
-function parseInvoice(lines){
- const als=invAliases(),o={invoice_no:null,date:null,odometer:null,center:null,currency:null,total:null,parts_sale_only:false,unclear:[],lines:[]};
- o.date=invDate(lines);o.odometer=invKm(lines);o.total=invTotal(lines);o.invoice_no=invNo(lines);o.center=invCenter(lines);
- if(/egp|جنيه|ج\.?م/i.test(lines.join('\n')))o.currency='EGP';
- if(!o.date)o.unclear.push('date');if(!o.odometer)o.unclear.push('odometer');
- let labor=0,parts=0;
- for(const ln of lines){
-  const t=invNorm(ln);
-  if(!t||t.length<3||INV_SKIP.test(t))continue;
-  if(t===invNorm(o.center||'\u0000'))continue;
-  const cands=invMatch(ln,als);
-  const isLabor=/(labor|labour|مصنعيه|اجره|ايدي|شغل يد|عماله)/.test(t);
-  const isSvc=/(wash|غسيل|alignment|زوايا|balanc|ترصيص|رسوم|fees|service charge|خدمه اضافيه)/.test(t);
-  const isClean=/(clean|تنظيف|نظف)/.test(t);
-  const isInsp=/(inspect|فحص|كشف)/.test(t);
-  if(!cands.length&&!isLabor&&!isSvc)continue;
-  const row=invRow(ln);if(!row.desc||row.desc.length<2)continue;
-  const kind=isLabor?'labor':isSvc?'service':isClean?'clean':isInsp?'inspect':'replace';
-  if(kind==='labor'||kind==='service'){labor++}else if(MAINT.includes(kind)){parts++}
-  const it=cands.length?ITEM(cands[0].item):null;
-  o.lines.push({orig:row.desc.slice(0,160),ar:it?it.name:'',qty:row.qty,unit_price:row.unit,line_total:row.total,kind,candidates:cands})}
- if(!o.lines.length&&!o.date&&o.total==null)return null;
- o.parts_sale_only=parts>0&&labor===0;
- return o}
-async function localInvoice(file){return parseInvoice(await pdfTextLines(file))}
-async function readInvoice(file){
- const isPdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);
- go('add');addMode('reading');$('#readThumbs').innerHTML='';
- let imgs=[];try{imgs=isPdf?await pdfPages(file):[await shrinkImg(file)]}catch(e){addMode('choose');toast(isPdf?'معرفتش أفتح الـ PDF':'معرفتش أفتح الصورة');return}
- const urls=imgs.map(b=>URL.createObjectURL(b));$('#readThumbs').innerHTML=urls.map(u=>'<img class="thumb" src="'+u+'" alt="">').join('');
- let out=null;
- if(!sample){try{out=parseInvoice(isPdf?await pdfTextLines(file):await ocrLines(imgs[0]))}catch(e){out=null}
-  if(!out){addMode('choose');toast(isPdf?'الـ PDF ده صور من غير نص · جرّب صورة أوضح':'معرفتش أقرا الصورة · جرّب صورة أوضح');return}
-  draft=makeDraft(out,file,imgs,urls,isPdf);renderReview();addMode('review');return}
- try{let lim=null;try{lim=await sample.limits()}catch{}if(lim&&lim.images===false)throw{code:'no_images'};
-  if(typeof sample.json==='function'){try{out=await sample.json(buildPrompt(),{images:imgs,modelTier:'complex'})}catch(e){if(e&&e.code==='not_granted')throw e}}
-  if(!out){const r=await sample(buildPrompt(),{images:imgs,modelTier:'complex'}),t=r.text||'';out=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))}}
- catch(e){addMode('choose');toast(e&&e.code==='rate_limited'?'استنى شوية وجرّب تاني':e&&e.code==='not_granted'?'لازم توافق على القراءة':'معرفتش أقرا الفاتورة، جرّب صورة أوضح');return}
- draft=makeDraft(out,file,imgs,urls,isPdf);renderReview();addMode('review')}
+
 function makeDraft(o,file,imgs,urls,isPdf){o=obj(o);const items=new Set(getItems().map(i=>i.id)),un=new Set(arr(o.unclear));
  const lines=arr(o.lines).slice(0,80).map(l=>{l=obj(l);const kind=KIND[l.kind]?l.kind:'unclear';
   const cands=arr(l.candidates).filter(c=>items.has(obj(c).item)).map(c=>({item:c.item,conf:Math.max(0,Math.min(1,+c.confidence||0))})).sort((a,b)=>b.conf-a.conf).slice(0,4);
