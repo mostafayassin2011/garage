@@ -961,7 +961,7 @@ function renderReview(){const d=draft;if(!d)return;const T=TASK();
  '<div class="grid2" style="margin-top:10px"><label class="f'+(okDate(d.date)?'':' need')+'">التاريخ<input type="date" data-d="date" value="'+esc(d.date)+'"></label><label class="f'+(+d.km>0?'':' need')+'">العداد<input type="number" inputmode="numeric" data-d="km" value="'+esc(d.km)+'" placeholder="غير واضح"></label>'+
  '<label class="f">مركز الخدمة<input data-d="center" value="'+esc(d.center)+'" placeholder="غير واضح"></label><label class="f">رقم الفاتورة<input data-d="number" value="'+esc(d.number)+'" placeholder="غير واضح"></label>'+
  '<label class="f">الإجمالي'+(d.currency?' ('+esc(d.currency)+')':'')+'<input type="number" inputmode="decimal" data-d="total" value="'+esc(d.total??'')+'" placeholder="غير واضح"></label></div>'+
- (d.total==null&&d.totalCand!=null?'<div class="row" style="margin-top:8px"><button type="button" class="btn g wide" data-totcand>'+'المجموع المكتوب: '+esc(fmt(d.totalCand))+' · اضغط لو هو الإجمالي</button></div>':'')+'</div>'+
+ (d.total==null&&d.totalCand!=null?'<div class="row" style="margin-top:8px"><button type="button" class="btn g wide" data-totcand>'+'المجموع المكتوب: '+esc(Number(d.totalCand).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))+' · اضغط لو هو الإجمالي</button></div>':'')+'</div>'+
  '<div class="sumbar">'+'<span class="chip">'+mark('ok')+n.ok+'</span><span class="chip">'+mark('due')+n.no+'</span><span class="chip">'+mark('unk')+n.pending+'</span><span style="flex:1"></span><button type="button" class="btn g" data-bulk>اعتمد الواضح</button></div>'+
  d.lines.map((l,i)=>lineCard(l,i,T)).join('')+
  (d.lines.length?'':'<div class="card empty">مالقيتش بنود</div>')+
