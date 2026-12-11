@@ -744,6 +744,7 @@ function rowsFromLines(lines){
    if(x.v*y.v>0&&Math.abs(x.v*y.v-z.v)<Math.max(0.5,z.v*0.02)){q.qty=x.v;q.unit=y.v;q.total=z.v}
    else{q.qty=nums[0].v;q.unit=nums[1].v;q.total=z.v}}
   return{desc:txt.join(' ').trim(),nums:[],text:l.text,y:l.y,w:0,q}})}
+const INV_FALLBACK={ops:['insp','pads','align'],parts:['oilf','air','cabin','fuel','plugs'],oils:['oil','atf','brake','coolant']};
 function classify(d){
  const t=invNorm(d);
  let kind=kindOf(d),cands=invMatch(d);
