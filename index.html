@@ -730,10 +730,20 @@ function splitNums(nums,W,rtl){
  }
  return{qty,unit,total}}
 function rowsFromLines(lines){
- return lines.map(l=>{const nums=[],txt=[];
-  for(const t of l.toks){if(isNumTok(t.s))nums.push({v:toNum(t.s),x:t.x,x1:t.x+(t.w||0),s:t.s});else txt.push(t.s)}
-  return{desc:txt.join(' ').replace(/\s+/g,' ').trim(),nums,text:l.text,y:l.y,w:l.W||0}})}
-const INV_FALLBACK={ops:['insp','pads','align'],parts:['oilf','air','cabin','fuel','plugs'],oils:['oil','atf','brake','coolant']};
+ return lines.map(l=>{
+  const words=String(l.text||'').split(/\s+/).filter(Boolean);
+  const nums=[],txt=[];
+  for(const w of words){if(isNumTok(w))nums.push({v:toNum(w),s:w});else txt.push(w)}
+  const q={qty:null,unit:null,total:null};
+  if(nums.length===1)q.total=nums[0].v;
+  else if(nums.length===2){
+   if(looksQty(nums[0].s)&&!looksQty(nums[1].s)){q.qty=nums[0].v;q.total=nums[1].v}
+   else if(looksQty(nums[1].s)&&!looksQty(nums[0].s)){q.qty=nums[1].v;q.total=nums[0].v}
+   else{q.unit=nums[0].v;q.total=nums[1].v}}
+  else if(nums.length>=3){const x=nums[nums.length-3],y=nums[nums.length-2],z=nums[nums.length-1];
+   if(x.v*y.v>0&&Math.abs(x.v*y.v-z.v)<Math.max(0.5,z.v*0.02)){q.qty=x.v;q.unit=y.v;q.total=z.v}
+   else{q.qty=nums[0].v;q.unit=nums[1].v;q.total=z.v}}
+  return{desc:txt.join(' ').trim(),nums:[],text:l.text,y:l.y,w:0,q}})}
 function classify(d){
  const t=invNorm(d);
  let kind=kindOf(d),cands=invMatch(d);
@@ -765,13 +775,14 @@ function parseRows(rows,fullText,rtl,meta){
   const hdr=INV_SEC.some(s=>s.re.test(t));
   if(hdr&&(!nums.length||/الكميه|الكمية|الاجمالي|الاجمالى|نوع الشغل|qty|total/.test(t))&&t.split(' ').length<=8){sec=(INV_SEC.find(s=>s.re.test(t))||{}).id||sec;last=null;continue}
   if(/اجمالي|الاجمالي|الاجمالى|مجموع|total|sub ?total/.test(t)&&nums.length){last=null;continue}
-  if(!nums.length){
+  if(!nums.length&&!r.q){
    if(last&&r.desc&&t.length>2&&(r.y==null||last.y==null||r.y-last.y<70)){last.orig=(last.orig+' '+r.desc).trim()}
    continue}
   if(!r.desc||t.length<2)continue;
   if(nums.length===1&&(t.match(/[\u0600-\u06FF]/g)||[]).length<3&&!invMatch(r.desc).length)continue;
   if(t.split(' ').length<=3&&/^(وصف|الوصف|بيان|البيان|صنف|الصنف|item|description)$/.test(t))continue;
-  const q=splitNums(nums,r.w||W,rtl);
+  if(/^(invoice|inv|date|odometer|mileage|sub ?total|vat|tax|grand total|total|bill)\b/i.test(t))continue;
+  const q=r.q||splitNums(nums,r.w||W,rtl);
   let segs=r.desc.split(/\s*\+\s*/).map(x=>x.trim()).filter(x=>invNorm(x).length>2);
   if(segs.length===1&&/فرامل/.test(t)&&/(صيانه|صيانة)\s*\d{4,6}/.test(t)){
    const mm=r.desc.match(/(صيانه|صيانة)\s*(\d{4,6})/);
@@ -849,6 +860,7 @@ async function photoInvoice(bmp,prog){
  let start=0;
  for(let i=0;i<rows.length;i++){
   const ns=rows[i].nums||[];
+  if(r.q&&r.q.total!=null){start=i;break}
   if(ns.length>=2&&ns.some(n=>/\d[.,]\d\d/.test(String(n.s)))){start=i;break}}
  const band=rows.slice(start);
  const todo=band.filter(r=>r.nums.length&&r.desc&&invNorm(r.desc).length>1);
@@ -878,6 +890,7 @@ async function photoInvoice(bmp,prog){
  }
  await ocrWorker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6'});
  const out=parseRows(band,full,true,rows);
+ try{window.__inv={start,rows:rows.map(r=>({y:Math.round(r.cy),t:r.text,d:r.desc,n:r.nums.map(x=>x.v)})),out}}catch(e){}
  return out}
 async function pdfTextLines(file){
  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
