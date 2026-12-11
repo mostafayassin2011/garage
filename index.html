@@ -684,20 +684,24 @@ function invServiceKm(lines){for(const l of lines){const t=invNorm(digFix(l));
  const m=t.match(/(?:صيانه|صيانة|خدمه|service)\s*(\d{2,3}(?: \d{3})+|\d{4,6})/);
  if(m){const v=+m[1].replace(/ /g,'');if(v>=5000&&v<=400000)return v}}
  return null}
-function invTotal(lines){let grand=[],fallback=[];
+function invTotal(lines){let grand=[];
  const fix=l=>digFix(l).replace(/(\d)[ ](?=\d{3}(?!\d))/g,'$1');
  for(let l of lines){l=fix(l);const t=invNorm(l);
   const nums=(digFix(l).match(/\d[\d,.]*/g)||[]).map(toNum).filter(v=>v!=null&&v>0&&v<1e7);
   if(!nums.length)continue;
   const v=Math.max.apply(null,nums);
-  if(/اجمالي عام|الاجمالي العام|الاجمالى العام|العام الاجمالى|العام الاجمالي|grand total/.test(t)){grand.push(v);continue}
-  if(/اجمالي|الاجمالي|الاجمالى|مجموع|total/.test(t)){if(/قبل|sub|خصم|ضريبه|vat|tax|تقريب|دمغات|شحوم و|قطع الغيار|العمليات|وزيوت/.test(t))continue;fallback.push(v)}
+  if(/اجمالي عام|الاجمالي العام|الاجمالى العام|العام الاجمالى|العام الاجمالي|الاجمالي النهائي|الاجمالى النهائى|اجمالي نهائي|grand total/.test(t))grand.push(v)}
+ const g=grand.filter(v=>v!=null&&v>=10);
+ return g.length?Math.max.apply(null,g):null}
+function invTotalCand(lines){let fallback=[];
+ const fix=l=>digFix(l).replace(/(\d)[ ](?=\d{3}(?!\d))/g,'$1');
+ for(let l of lines){l=fix(l);const t=invNorm(l);
+  const nums=(digFix(l).match(/\d[\d,.]*/g)||[]).map(toNum).filter(v=>v!=null&&v>0&&v<1e7);
+  if(!nums.length)continue;
+  if(/اجمالي|الاجمالي|الاجمالى|مجموع|total/.test(t)){if(/قبل|sub|خصم|ضريبه|vat|tax|تقريب|دمغات|شحوم و|قطع الغيار|العمليات|وزيوت/.test(t))continue;fallback.push(Math.max.apply(null,nums))}
  }
- const ok=v=>v!=null&&v>=10;
- const g=grand.filter(ok),f=fallback.filter(ok);
- if(g.length)return Math.max.apply(null,g);
- if(f.length)return Math.max.apply(null,f);
- return null}
+ const f=fallback.filter(v=>v!=null&&v>=10);
+ return f.length?Math.max.apply(null,f):null}
 function invNo(lines){
  const cands=[];
  for(const l of lines){const t=invNorm(digFix(l));
@@ -764,7 +768,7 @@ function parseRows(rows,fullText,rtl,meta){
  for(const r of all){const t=invNorm(r.desc||r.text||'');
   const hit=INV_SEC.find(s=>s.re.test(t));
   if(hit&&t.split(' ').length<=8&&(!(r.nums||[]).length||/الكميه|الكمية|الاجمالي|الاجمالى|نوع الشغل|qty|total/.test(t)))marks.push({y:r.y,id:hit.id})}
- o.date=invDate(texts);o.odometer=invKm(texts);o.service_km=invServiceKm(texts);o.total=invTotal(texts);
+ o.date=invDate(texts);o.odometer=invKm(texts);o.service_km=invServiceKm(texts);o.total=invTotal(texts);o.total_cand=o.total==null?invTotalCand(texts):null;
  o.invoice_no=invNo(texts);o.center=invCenter(texts);o.currency=invCurrency(fullText||texts.join(' '));
  if(!o.date)o.unclear.push('date');
  if(!o.odometer&&o.service_km)o.odometer=o.service_km;
@@ -945,7 +949,7 @@ function makeDraft(o,file,imgs,urls,isPdf){o=obj(o);const items=new Set(getItems
   if(MAINT.includes(kind)&&clear){const k=pickTask(cands[0].item,kind);if(k)ln.key=k}
   return ln});
  return{file,isPdf,imgs,urls,number:typeof o.invoice_no==='string'?o.invoice_no.slice(0,40):(o.invoice_no!=null?String(o.invoice_no):''),date:okDate(o.date)&&!un.has('date')?o.date:'',km:num(o.odometer)>0&&!un.has('odometer')?Math.round(num(o.odometer)):'',
-  center:typeof o.center==='string'?o.center.slice(0,120):'',total:num(o.total),currency:typeof o.currency==='string'?o.currency.slice(0,8):'',partsOnly:!!o.parts_sale_only,lines}}
+  center:typeof o.center==='string'?o.center.slice(0,120):'',total:num(o.total),totalCand:num(o.total_cand),currency:typeof o.currency==='string'?o.currency.slice(0,8):'',partsOnly:!!o.parts_sale_only,lines}}
 function pickTask(itemId,kind){const ok=COMPAT[kind]||[];const ts=allTasks().filter(t=>t.item.id===itemId&&ok.includes(eff(t).action));return ts.length?ts[0].key:null}
 const confCls=c=>c>=.85?'c-h':c>=.6?'c-m':'c-l',confTxt=c=>c>=.85?'ثقة عالية':c>=.6?'ثقة متوسطة':'ثقة ضعيفة';
 function renderReview(){const d=draft;if(!d)return;const T=TASK();
@@ -956,7 +960,8 @@ function renderReview(){const d=draft;if(!d)return;const T=TASK();
  (d.partsOnly?'<div class="banner">'+mark('soon')+' شكلها فاتورة قطع بس. التركيب مش مؤكد.</div>':'')+
  '<div class="grid2" style="margin-top:10px"><label class="f'+(okDate(d.date)?'':' need')+'">التاريخ<input type="date" data-d="date" value="'+esc(d.date)+'"></label><label class="f'+(+d.km>0?'':' need')+'">العداد<input type="number" inputmode="numeric" data-d="km" value="'+esc(d.km)+'" placeholder="غير واضح"></label>'+
  '<label class="f">مركز الخدمة<input data-d="center" value="'+esc(d.center)+'" placeholder="غير واضح"></label><label class="f">رقم الفاتورة<input data-d="number" value="'+esc(d.number)+'" placeholder="غير واضح"></label>'+
- '<label class="f">الإجمالي'+(d.currency?' ('+esc(d.currency)+')':'')+'<input type="number" inputmode="decimal" data-d="total" value="'+esc(d.total??'')+'" placeholder="غير واضح"></label></div></div>'+
+ '<label class="f">الإجمالي'+(d.currency?' ('+esc(d.currency)+')':'')+'<input type="number" inputmode="decimal" data-d="total" value="'+esc(d.total??'')+'" placeholder="غير واضح"></label></div>'+
+ (d.total==null&&d.totalCand!=null?'<div class="row" style="margin-top:8px"><button type="button" class="btn g wide" data-totcand>'+'المجموع المكتوب: '+esc(fmt(d.totalCand))+' · اضغط لو هو الإجمالي</button></div>':'')+'</div>'+
  '<div class="sumbar">'+'<span class="chip">'+mark('ok')+n.ok+'</span><span class="chip">'+mark('due')+n.no+'</span><span class="chip">'+mark('unk')+n.pending+'</span><span style="flex:1"></span><button type="button" class="btn g" data-bulk>اعتمد الواضح</button></div>'+
  d.lines.map((l,i)=>lineCard(l,i,T)).join('')+
  (d.lines.length?'':'<div class="card empty">مالقيتش بنود</div>')+
@@ -1036,6 +1041,7 @@ document.addEventListener('click',async e=>{const c=k=>e.target.closest(k);
  const cd=c('[data-cand]');if(cd&&L){const k=pickTask(cd.dataset.cand,L.kind);if(k){L.key=k;L.conf=(L.cands.find(x=>x.item===cd.dataset.cand)||{}).conf||L.conf;if(!L.ar){const it=ITEM(cd.dataset.cand);if(it)L.ar=it.name}}else toast('مفيش إجراء من النوع ده للقطعة دي');renderReview();return}
  if(c('[data-newitem]')&&L){newItemSheet(L.ar||L.orig,(key,t)=>{if(draft&&draft.lines[i]){draft.lines[i].key=key;if(MAINT.includes(t))draft.lines[i].kind=t;renderReview()}});return}
  if(c('[data-bulk]')&&draft){let n=0;for(const l of draft.lines)if(l.status==='pending'&&l.conf>=.85&&l.kind!=='unclear'&&(!MAINT.includes(l.kind)||l.key)){l.status='ok';n++}renderReview();toast(n?'اتعتمد '+n:'مفيش بنود واضحة كفاية');return}
+ if(c('[data-totcand]')&&draft){draft.total=draft.totalCand;draft.totalCand=null;renderReview();return}
  if(c('[data-saverev]')){saveInvoice();return}
  if(c('[data-cancelrev]')){draft=null;addMode('choose');return}
  const ed=c('[data-edit]');if(ed){const r=S.recs.find(x=>x.id===ed.dataset.edit);if(r)loadForm(r);return}
