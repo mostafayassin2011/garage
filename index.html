@@ -807,6 +807,7 @@ function groupRows(words,W){
    if(v!=null)nums.push({v,x:w.x0,x1:w.x1,s:w.t});else txt.push(w.t)}
   r.nums=nums;r.desc=txt.join(' ').replace(/\s+/g,' ').trim();r.text=r.words.map(w=>w.t).join(' ');r.w=W}
  return rows}
+let ocrWorker=null;
 async function ocrInit(){
  if(!window.Tesseract)await loadScript('ocr/tesseract.min.js');
  const abs=p=>new URL(p,location.href).href;
