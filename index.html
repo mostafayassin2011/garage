@@ -693,14 +693,9 @@ function invTotal(lines){let grand=[],fallback=[];
   if(/اجمالي عام|الاجمالي العام|الاجمالى العام|العام الاجمالى|العام الاجمالي|grand total/.test(t)){grand.push(v);continue}
   if(/اجمالي|الاجمالي|الاجمالى|مجموع|total/.test(t)){if(/قبل|sub|خصم|ضريبه|vat|tax|تقريب|دمغات|شحوم و|قطع الغيار|العمليات|وزيوت/.test(t))continue;fallback.push(v)}
  }
- const money=[];
- for(const l of lines){const t=invNorm(digFix(l));
-  if(/tel|fax|phone|تليفون|هاتف|رقم الشاسيه|موتور|عداد/.test(t))continue;
-  for(const m of (fix(l).match(/\d[\d,]*\.\d{2}(?!\d)/g)||[])){const v=toNum(m);if(v!=null&&v>0&&v<1e7)money.push(v)}}
- const top=money.length?Math.max.apply(null,money):null;
- if(grand.length){const g=Math.max.apply(null,grand);return(top!=null&&g<top*0.5)?top:g}
- if(top!=null)return top;
- return fallback.length?fallback[fallback.length-1]:null}
+ if(grand.length)return Math.max.apply(null,grand);
+ if(fallback.length)return Math.max.apply(null,fallback);
+ return null}
 function invNo(lines){
  const cands=[];
  for(const l of lines){const t=invNorm(digFix(l));
